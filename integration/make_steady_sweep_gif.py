@@ -86,7 +86,7 @@ def main():
     T = mtri.Triangulation(fe.P[:, 0], fe.P[:, 1], fe.tri)
     spt, sps = np.hypot(Vt[..., 0], Vt[..., 1]), np.hypot(Vs[..., 0], Vs[..., 1])
     om_lim = float(np.percentile(np.abs(Ot), 99.0)); sp_max = float(spt.max())
-    fig = plt.figure(figsize=(13, 6.6)); gs = fig.add_gridspec(3, 2, height_ratios=[1, 1, 0.7], hspace=0.30, wspace=0.05, left=0.04, right=0.99, top=0.9, bottom=0.08)
+    fig = plt.figure(figsize=(13, 6.6)); gs = fig.add_gridspec(3, 2, height_ratios=[1, 1, 0.7], hspace=0.30, wspace=0.05, left=0.07, right=0.99, top=0.86, bottom=0.09)
     axs = [[fig.add_subplot(gs[r, c]) for c in range(2)] for r in range(2)]
     gb = gs[2, :].subgridspec(1, 2, wspace=0.22); ax_e, ax_c = fig.add_subplot(gb[0]), fig.add_subplot(gb[1])
     ax_e.semilogy(Re, e_o, color=O, label="vorticity"); ax_e.semilogy(Re, e_v, color=B, label="velocity")
@@ -112,11 +112,11 @@ def main():
         panel(axs[0][0], Ot[j][:, 0], DIV, -om_lim, om_lim, "solver (true field): vorticity"); panel(axs[0][1], Os[j][:, 0], DIV, -om_lim, om_lim, "surrogate (weighted POD + GP): vorticity")
         panel(axs[1][0], spt[j], SEQ, 0, sp_max, "solver: speed |u|"); panel(axs[1][1], sps[j], SEQ, 0, sp_max, "surrogate: speed |u|")
         m1.set_xdata([Re[j]] * 2); m2.set_xdata([Re[j]] * 2)
-        sup.set_text(f"Steady regime, parameter sweep (held-out points, tilt = {TILT:+.2f}, nu = {NU*1e3:.2f}e-3):  Re = {Re[j]:.1f}   "
-                     f"recirculation length: solver {lrt[j]:.3f} / surrogate {lrs[j]:.3f}   field error: u {e_v[j]:.1e}, omega {e_o[j]:.1e}")
+        sup.set_text(f"Steady regime, parameter sweep over held-out solver runs (tilt = {TILT:+.2f}, nu = {NU*1e3:.2f}e-3):   Re = {Re[j]:.1f}\n"
+                     f"recirculation length: solver {lrt[j]:.3f} / surrogate {lrs[j]:.3f}      relative field error:  velocity {e_v[j]:.1e},  vorticity {e_o[j]:.1e}")
 
     path = os.path.join(OUT, "p7_steady_sweep_verification.gif")
-    FuncAnimation(fig, draw, frames=len(order)).save(path, writer=PillowWriter(fps=8), dpi=65)
+    FuncAnimation(fig, draw, frames=len(order)).save(path, writer=PillowWriter(fps=8), dpi=80)
     print("wrote", path, f"{os.path.getsize(path)/1e6:.1f} MB,", len(order), "frames")
 
 
