@@ -190,7 +190,7 @@ def run_unsteady():
     SUMMARY["unsteady"]["field_q2_rank10"] = {nm: round(v["q2"], 4) for nm, v in fcv.items()}
     SUMMARY["unsteady"]["modes_for_1e-3_residual"] = {nm: (int(np.argmax(v < 1e-3) + 1) if (v < 1e-3).any() else f">{len(v)}") for nm, v in sp.items()}
     SUMMARY["unsteady"]["residual_after_10_modes"] = {nm: float(v[9]) for nm, v in sp.items()}
-    fig = plt.figure(figsize=(12.5, 7.4)); gs = fig.add_gridspec(3, 2, width_ratios=[1, 1.7], hspace=0.30, wspace=0.14)
+    fig = plt.figure(figsize=(12.5, 7.4)); gs = fig.add_gridspec(3, 2, width_ratios=[1, 1.7], hspace=0.62, wspace=0.14)
     col = dict(vel_mean=B, vel_rms=A, om_mean="#7aa6dd", vel_inst=O, om_inst="#d9895a")
     ax0 = fig.add_subplot(gs[0:2, 0])
     for nm in fields:
@@ -230,7 +230,7 @@ def run_stress():
         if m.any():
             ax.scatter(Th[m, 0], Th[m, 1] * 1e3, c=c, marker=mk, s=40, label=f"{lab} ({int(m.sum())})")
     ax.set_xlabel("Ubar"); ax.set_ylabel("nu × 1e3"); ax.legend(frameon=False)
-    ax.set_title("Stress campaign (dt = 7e-4): failures are data, and they map the stability boundary")
+    ax.set_title("Stress campaign (dt = 7e-4): CFL blow-ups map the stability boundary", fontsize=10)
     fig.tight_layout(); fig.savefig(os.path.join(OUT, "p5_stress_status.png")); plt.close(fig)
 
 

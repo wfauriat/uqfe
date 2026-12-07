@@ -283,9 +283,13 @@ Safeguards: disjoint directories, spec §9 working agreement, per-WP short repor
 * **Findings:** (i) the recirculation length Lr is mesh-noisy (≈ 1e-3 from line interpolation on a P1 mesh): Q² 0.998 but 90 %-interval coverage only 0.72, learned noise does not fix it → needs a smoother QoI definition or an inflated/calibrated error model; (ii) the data contract (`FieldSpec` with template-mesh weights, `Result`/`Status`, resumable `Study`, spawn pools) worked on real solver data with **no change** beyond `Param.nominal`; (iii) two of my own configuration bugs were caught and fixed (too-tight steady convergence tolerance giving false `NO_CONVERGENCE`; stress campaign with T before the averaging window); (iv) old vs new GP are equivalent on the steady data (U3.1 did not regress anything).
 * **Unsteady regime / phase-pathology test and the cycle verification animation:** pending at the time of this addendum (to be appended below as A.4 when analysed).
 
-### A.4 Unsteady results
+### A.4 Unsteady results (full write-up: `docs/INTEGRATION_PROBE.md`)
 
-*(to be appended)*
+* **Phase pathology confirmed on real solver data** (64 runs, Re ≈ 68–139, all OK): field Q² (5-fold, rank 10) — time-mean velocity 0.996, RMS velocity 0.999, time-mean vorticity 0.991, versus **0.014 (velocity) and −0.037 (vorticity) for the instantaneous fields at t = 10** (no skill; 24–34 POD modes needed for a 1e-3 residual vs 5–7). Scalars: St 0.99996, C_D mean 0.9998, C_L rms 0.9985, Δp 1.0000.
+* **Cycle surrogate verified against a fresh solver run** at a held-out point (Re = 91): predicted shedding period error −0.0017 %, field error 0.8 % (velocity) / 3.3 % (vorticity), constant over three animated periods (`integration/results/p6_cycle_verification.gif`). Cross-validated cycle Q² 0.9967 at rank 16 (rank saturation not yet explored).
+* **Stress campaign**: 16/32 runs blew up, cleanly separated at Ubar ≈ 1.0 (CFL, dt·U ≈ 1e-3) and recorded as `CFL_BLOWUP` rows without disturbing the study — failures-as-data works.
+* **Verdict**: the integration test is passed. The data contract needed no change; the U0–U3 stack works end-to-end on real solver data; the S5 output set is now specified by evidence (scalars + time-mean/RMS/16-phase cycle; phase 0 at the upward lift zero-crossing). Caveats: 3 mesh-independent parameters only, interior of the parameter box, Re away from the Hopf bifurcation, ≤ 64 training runs.
+* **Phasing note**: this closes the integration probe; the M1 gate still needs S1–S2 (solver package + verification ladder); Stage C and S1–S2 can now be launched in parallel as originally planned.
 
 ### A.5 Open decisions and how to resume
 

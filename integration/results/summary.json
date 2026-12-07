@@ -1,0 +1,68 @@
+{
+ "steady": {
+  "n": 128,
+  "n_ok": 128,
+  "failures": {},
+  "scalar_q2": {
+   "cd": 0.99998,
+   "cl": 0.99997,
+   "dp": 1.0,
+   "Lr": 0.9984
+  },
+  "scalar_cov90": {
+   "cd": 0.953,
+   "cl": 0.977,
+   "dp": 1.0,
+   "Lr": 0.719
+  },
+  "modes_for_1e-4_residual": {
+   "vel": 5,
+   "p": 4,
+   "omega": 6
+  },
+  "field_q2_rank6": {
+   "vel": 0.99998,
+   "p": 0.99999,
+   "omega": 0.99995
+  }
+ },
+ "unsteady": {
+  "n": 64,
+  "n_ok": 64,
+  "failures": {},
+  "scalar_q2": {
+   "St": 0.99996,
+   "cd_mean": 0.99983,
+   "cl_rms": 0.99851,
+   "dp_mean": 1.0
+  },
+  "field_q2_rank10": {
+   "vel_mean": 0.9956,
+   "vel_rms": 0.9986,
+   "om_mean": 0.9913,
+   "vel_inst": 0.0143,
+   "om_inst": -0.0366
+  },
+  "modes_for_1e-3_residual": {
+   "vel_mean": 5,
+   "vel_rms": 6,
+   "om_mean": 7,
+   "vel_inst": 24,
+   "om_inst": 34
+  },
+  "residual_after_10_modes": {
+   "vel_mean": 4.460766783875858e-05,
+   "vel_rms": 0.00016188022495011722,
+   "om_mean": 0.000196310213958939,
+   "vel_inst": 0.007982232135468337,
+   "om_inst": 0.02897075688398143
+  }
+ },
+ "stress": {
+  "n": 32,
+  "n_ok": 16,
+  "failures": {
+   "CFL_BLOWUP": 16
+  }
+ }
+}
