@@ -90,6 +90,22 @@ def flat_result(content):
     return "\n".join(parts), imgs, nbytes
 
 
+def provenance(r, att=None):
+    """Evidence of who produced a user record (kept in the store so labelling can be audited / re-derived)."""
+    o = (att or {}).get("origin") if att else r.get("origin")
+    src = {"origin_kind": (o or {}).get("kind"), "turn_origin": r.get("turnOrigin"), "client": r.get("clientPlatform")}
+    return {k: v for k, v in src.items() if v}
+
+
+def classify(src, default):
+    """human if there is human evidence; non-human evidence -> orchestrator (in orchestrated threads); else the thread default."""
+    if src.get("origin_kind") == "human" or src.get("turn_origin") == "human":
+        return "human"
+    if src:
+        return "orchestrator" if default == "orchestrator" else "other"
+    return default
+
+
 def normalise(records, header):
     """Session records -> list of normalised events (ids are stable, so merging is idempotent)."""
     removed = {r.get("commandUuid"): r.get("timestamp") for r in records
@@ -140,19 +156,20 @@ def normalise(records, header):
                         out = re.sub(r"</?local-command-stdout>", "", text).strip()
                         add(r, i, k="note", title="Command output", text=redact(out)[:500])
                         continue
-                    who = default_user
+                    src = provenance(r)
+                    who = classify(src, default_user)
                     if re.search(r"cross[-_ ]session|sent by (another|the parent) session", text[:300], re.I):
                         who = "orchestrator"
                     text = clean_text(text)
                     if text:
-                        add(r, i, k="user", who=who, text=text)
+                        add(r, i, k="user", who=who, text=text, src=src)
         elif t == "attachment":
             a = r.get("attachment") or {}
             if a.get("type") == "queued_command" and a.get("prompt"):
-                kind = ((a.get("origin") or {}).get("kind")) or ""
-                who = "human" if kind == "human" else default_user
-                ev.append(dict(id=f"{r.get('uuid')}:q", sid=r.get("sessionId"), ts=r.get("timestamp"), k="user", who=who,
-                               text=clean_text(a["prompt"]), mid_turn=True, delivered=removed.get(a.get("source_uuid"))))
+                src = provenance(r, a)
+                ev.append(dict(id=f"{r.get('uuid')}:q", sid=r.get("sessionId"), ts=r.get("timestamp"), k="user",
+                               who=classify(src, default_user), src=src, text=clean_text(a["prompt"]), mid_turn=True,
+                               delivered=removed.get(a.get("source_uuid"))))
     return ev
 
 
@@ -389,7 +406,7 @@ def render_thread(th, header, events):
     ul = header.get("user_label")
     al = header.get("assistant_label") or "Assistant"
     labels = {"human": ul or "Human", "orchestrator": ul or "Orchestrator (Claude session)" if header.get("default_user") == "orchestrator" else "Orchestrator (Claude session)",
-              "command": "Slash command"}
+              "command": "Slash command", "other": "Other source"}
     if header.get("default_user") == "orchestrator" and not ul:
         labels["human"] = "Human"
     results = {e["tid"]: e for e in events if e["k"] == "result"}
@@ -407,6 +424,8 @@ def render_thread(th, header, events):
             extra = ""
             if e.get("mid_turn"):
                 extra = f' <span class="chip">sent while the assistant was working' + (f' · delivered {fmt_time(e["delivered"])}' if e.get("delivered") else "") + "</span>"
+            if who != "human" and (e.get("src") or {}).get("client"):
+                extra += f' <span class="chip">via {html.escape(e["src"]["client"])}</span>'
             out.append(f'<article class="turn user who-{who}" id="{th}-t{n_turn}"><header><span class="who">{html.escape(labels.get(who, who))}</span>'
                        f'{extra}<span class="t">{fmt_time(e["ts"])}</span></header><div class="md">{md(e["text"])}</div></article>')
             i += 1
