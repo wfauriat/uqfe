@@ -6,6 +6,13 @@
   2D-2 definitions: c_D,max, c_L,max over a period, St = D f / U, Δp at t = t0 + 1/(2f) with t0 the time of c_L,max.
 * High-accuracy 2D-1 values: Nabh (1998, spectral methods), as listed on the FeatFlow benchmark page
   https://wwwold.mathematik.tu-dortmund.de/~featflow/en/benchmarks/cfdbenchmarking/flow/dfg_benchmark1_re20.html
+* Hopf point of the steady branch (S3, criterion c7): **no literature value checked at the source for this geometry**
+  (blockage D/H = 0.244, cylinder 0.005 below the channel axis, parabolic inflow).  The confined-cylinder literature
+  (Chen, Pritchard & Tavener 1995; Sahin & Owens 2004; Kumar & Mittal 2006; Li & Zhang 2021, arXiv:2111.07498) uses
+  Re = U_max D / nu = 1.5 Ubar D / nu and centred cylinders, and Re_c depends non-monotonically on the blockage; the
+  values found (beta = 0.5: 123.6, beta = 0.75: 108.9, U_max-based) do not cover beta ~ 0.24.  Re_c is therefore
+  verified internally (mesh convergence and IPCS growth rate, ``tests/test_s3_slow.py``); measured values in
+  ``docs/verification/S3_RESULTS.md``.  The unconfined value (~46-47) does not apply here.
 """
 
 BANDS = {

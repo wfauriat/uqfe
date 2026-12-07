@@ -19,7 +19,8 @@ import numpy as np
 __all__ = ["canonical_json", "config_hash", "MeshConfig", "PhysicsConfig", "NumericsConfig", "OutputConfig",
            "RunConfig", "SCHEMA_VERSION"]
 
-SCHEMA_VERSION = "ufe.run/1"
+SCHEMA_VERSION = "ufe.run/2"
+READABLE_SCHEMAS = ("ufe.run/1", "ufe.run/2")      # /1 lacks the S3 fields: their defaults are filled in
 
 
 def _plain(o: Any) -> Any:
@@ -84,8 +85,10 @@ class PhysicsConfig:
 
 @dataclass(frozen=True)
 class NumericsConfig:
-    """``solver``: "ipcs" (time marching to ``T``) or "steady" (coupled Picard-Oseen, ``tol``/``maxit``).
-    ``blowup_factor``: max |u| allowed, in units of the peak inflow velocity."""
+    """``solver``: "ipcs" (time marching to ``T``) or "steady" (coupled steady solver, ``tol``/``maxit``).
+    ``steady_method``: "newton" (relative residual ``tol``) or "picard" (relative increment ``tol``);
+    ``picard_warmup``: Picard steps before Newton; ``continuation``: allow continuation in Re as the last
+    globalisation stage.  ``blowup_factor``: max |u| allowed, in units of the peak inflow velocity."""
 
     solver: str = "ipcs"
     dt: float = 5.0e-4
@@ -97,16 +100,27 @@ class NumericsConfig:
     check_every: int = 20
     tol: float = 1e-10
     maxit: int = 60
+    steady_method: str = "newton"
+    picard_warmup: int = 0
+    continuation: bool = True
 
 
 @dataclass(frozen=True)
 class OutputConfig:
     """What the runner stores: scalar history every ``history_every`` steps, vertex snapshots every
-    ``snapshot_every`` steps (0 = none), the final state for restarts."""
+    ``snapshot_every`` steps (0 = none), the final state for restarts.  Steady runs: derivatives of the QoIs with
+    respect to the parameters in ``sensitivities`` (case-family names), the ``stability`` leading eigenvalues
+    (0 = off), and with ``save_fields`` the sensitivity fields and eigenmodes in ``steady.npz``."""
 
     history_every: int = 1
     snapshot_every: int = 0
     save_state: bool = True
+    sensitivities: tuple[str, ...] = ()
+    stability: int = 0
+    save_fields: bool = False
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "sensitivities", tuple(self.sensitivities))
 
 
 @dataclass(frozen=True)
@@ -127,8 +141,8 @@ class RunConfig:
     def from_dict(cls, d: dict[str, Any]) -> RunConfig:
         d = dict(d)
         sv = d.pop("schema_version", SCHEMA_VERSION)
-        if sv != SCHEMA_VERSION:
-            raise ValueError(f"unsupported schema_version {sv!r} (expected {SCHEMA_VERSION!r})")
+        if sv not in READABLE_SCHEMAS:
+            raise ValueError(f"unsupported schema_version {sv!r} (expected one of {READABLE_SCHEMAS})")
         sub = {"mesh": MeshConfig, "physics": PhysicsConfig, "numerics": NumericsConfig, "outputs": OutputConfig}
         kw = {k: _from_dict(c, d.pop(k, None)) for k, c in sub.items()}
         case = d.pop("case", "cylinder_channel")

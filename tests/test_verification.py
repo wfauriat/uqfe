@@ -32,11 +32,12 @@ def test_infsup_bounded_for_taylor_hood_only():
     assert max(r["beta"] for r in v.infsup((4, 8), kv=1)) < 1e-6       # P1/P1: spurious pressure modes
 
 
-def test_kovasznay_orders():
-    rows = v.kovasznay((2, 4, 8))
+@pytest.mark.parametrize("method, max_it", [("picard", 40), ("newton", 6)])
+def test_kovasznay_orders(method, max_it):
+    rows = v.kovasznay((2, 4, 8), method=method)
     o = {k: v.orders(rows, k)[-1] for k in ("uL2", "uH1", "pL2")}
     assert o["uL2"] > 2.8 and o["uH1"] > 1.9 and o["pL2"] > 1.9, o
-    assert all(r["iterations"] < 40 for r in rows)
+    assert all(r["iterations"] <= max_it for r in rows), [r["iterations"] for r in rows]
 
 
 def test_taylor_green_ipcs_temporal_orders():

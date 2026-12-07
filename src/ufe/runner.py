@@ -116,7 +116,7 @@ def run(cfg: RunConfig, out_dir: str | None = None, restart: str | None = None, 
         s, nm, oc = setup.solver, cfg.numerics, cfg.outputs
         if nm.solver == "steady":
             q, sol = setup.solve_steady()
-            res.n_steps = int(q.pop("iterations"))
+            res.n_steps = int(q["iterations"])
             res.summary = q
             res.steady_state = sol
             raise _SteadyDone
@@ -149,6 +149,7 @@ def run(cfg: RunConfig, out_dir: str | None = None, restart: str | None = None, 
         pass
     except SolverFailure as e:
         res.status, res.message = e.status, e.message
+        res.summary = dict(e.info.get("summary", {}))
     except MeshError as e:
         res.status, res.message = Status.MESH_FAIL, str(e)
     except Exception as e:  # noqa: BLE001 - every failure becomes a reported status
@@ -179,7 +180,8 @@ def _write(res: RunResult, setup) -> None:
     if setup is not None:
         setup.mesh.save(os.path.join(res.path, "mesh.npz"))
         if res.config.outputs.save_state and res.ok and res.steady_state is not None:
-            np.savez(os.path.join(res.path, "steady.npz"), U=res.steady_state.U, p=res.steady_state.p)
+            extra = res.steady_state.extras if res.config.outputs.save_fields else {}
+            np.savez(os.path.join(res.path, "steady.npz"), U=res.steady_state.U, p=res.steady_state.p, **extra)
         elif res.config.outputs.save_state and res.ok:
             setup.solver.save_state(os.path.join(res.path, "state.npz"),
                                     meta={"restart_key": res.config.restart_key(), "config_hash": res.config_hash})

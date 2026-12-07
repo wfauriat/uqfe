@@ -281,6 +281,45 @@ delegating. Compute: the fast suite grows by ~15 s; slow additions ~6 min (c5 ~1
 3. **Newton as the default** for `solver = "steady"` (Picard kept as `steady_method = "picard"`). Recommendation: yes.
 4. **Policy above Re_c** (§5.3): `OK` + `stable = False` (recommended) vs. treating unstable steady states as failures.
 
-## 11. Outcome
+## 11. Outcome (2026-12-07)
 
-*(to be filled at the end of S3)*
+**S3a, S3b, S3c: done.** Results: `docs/verification/S3_RESULTS.md` (`benchmarks/s3_study.py`); tests `tests/test_newton.py`,
+`test_sensitivity.py`, `test_stability.py` (fast) and `tests/test_s3_slow.py` (slow).
+
+| # | Result |
+|---|---|
+| a1 | Jacobian = central FD of the residual to 1e-13 |
+| a2 | DFG 2D-1 from the Stokes start: 4 Newton iterations on levels 0, 1, 2; observed orders 1.85–1.92, 2.02–2.05, 2.05 |
+| a3 | Newton = Picard: velocity 3e-10, C_D / Δp / L_a ≤ 4e-11 relative; **C_L 7e-8** (re-scoped to 1e-7: C_L ≈ 0.01 is a small difference of forces, and the default Newton stop leaves ‖R‖ ≈ 1e-12 where Picard runs to 3e-14). The slow DFG 2D-1 tests pass unchanged with Newton as the default |
+| a4 | Kovasznay with Newton: 5 / 4 / 4 iterations (Picard 23 / 27 / 27), same orders |
+| a5 | Re 1–45 from the Stokes start, plain Newton (≤ 5 iterations); Re 100: plain Newton, 9 iterations (residual 1.7e-3 → 1.6e-4 over 5 slow line-searched steps, then quadratic to 8e-16), Re 150: Newton fails from the Stokes start and continuation in Re (5 steps) recovers it; tilt ±0.3 at Re 40 plain Newton. Both high-Re states are flagged unstable (λ₁ = +0.54, +0.75) |
+| a6 | Re = 1e4, continuation off, maxit 5 ⇒ `NO_CONVERGENCE`, message names the Newton and Picard+Newton stages |
+| a7 | Newton solve 0.77 / 1.47 / 3.92 s vs Picard 3.39 / 6.21 / 15.5 s (levels 0 / 1 / 2, ≈ 4×). Per Newton step on level 0: Jacobian assembly 17 %, factorisation 83 % ⇒ no numba / fixed-pattern assembly (threshold 30 %) |
+| a8 | Level-0 steady sample: 1.3 s in a warm process (mesh cached; operators rebuilt), 5.2 s in a fresh process (imports, numba cache load, mesh generation 2.3 s). **For S6: long-lived workers**, setup reused for samples that share the mesh |
+| b1 | all 12 QoI derivatives match central FD within 1e-5 (L_a 1e-4) |
+| b2 | velocity sensitivity fields match FD within 1e-5 (mass-matrix L2 norm) |
+| b3 | one extra factorisation, one back-solve per parameter (counted) |
+| b4 | identity holds to 1e-10 (C_D, Δp), 2e-9 (L_a), **3e-8 (C_L)**; re-scoped test tolerance 1e-7 for C_D, C_L, L_a (1e-8 kept for Δp); same cause as a3: the identity is exact for the discrete equations, and its residual measures the solve tolerance |
+| c1 | eigenpair residuals ~1e-14 (≤ 3e-13); leading pair identical from one or three shifts |
+| c2 | scale invariance λ(Ubar=1) = 5 λ(Ubar=0.2) to 7e-11 |
+| c3 | Re 40, 45 stable, 55, 60 unstable; Im λ 3.31–3.39 |
+| c4 | **Re_c = 48.681 / 48.759 / 48.919** (levels 0 / 1 / 2; U_max convention 73.0 / 73.1 / 73.4), St_c 0.2669 / 0.2676 / 0.2681; levels 1–2 within 0.33 %, level 0 within 0.49 % of level 2 |
+| c5 | IPCS growth rate 0.52123 vs Re λ 0.52105 (3.6e-4), frequency 16.8941 vs 16.8931 (5.7e-5): the p = 0 outflow condition of IPCS has no visible effect on the instability |
+| c6 | eigen-solve (3 shifts, threads pinned, idle machine): 4.9 s level 0, 10.3 s level 1 (29.7 s level 2); `critical_reynolds` 28 / 48 / 132 s on levels 0 / 1 / 2 (7 evaluations each) |
+| c7 | **not settled at the source**: no literature value found for this geometry (blockage 0.244, off-centre cylinder, Ubar-based Re); the accessible confined-cylinder literature uses U_max-based Re and centred cylinders (Li & Zhang 2021, arXiv:2111.07498: β = 0.5 → 123.6, β = 0.75 → 108.9; Kumar & Mittal 2006: non-monotonic in β). Recorded in `dfg_reference.py`; tests rely on c4/c5 |
+
+**Deviations from the spec.** (1) a3/b4 tolerances for C_L (and the b4 identity for C_D/L_a) re-scoped from 1e-8 to
+1e-7, as explained above; the defaults (Newton `tol` 1e-10 relative) were kept rather than tightened. (2) The
+recirculation length is now the Brent-refined root of the P2 trace (200 samples to bracket instead of 2000 with linear
+interpolation; same value to 1e-12, 10× cheaper). (3) `leading_eigenpairs` takes a `SteadyResult`, not a bare vector:
+during implementation a Jacobian built from a stored state silently used the solver's *current* viscosity (after a
+continuation the solver is restored to its own ν); the state's own `nu` is now always used (`jacobian_at`, tested).
+(4) Stability-output failures make the run `NO_CONVERGENCE` with the steady QoIs kept in `summary` (one status per run).
+(5) c7 (literature Re_c) not settled, see above.
+
+**Consequences for the UQ track.** Steady samples cost ~1 s (level 0) with exact derivatives in ν, Ubar, tilt for
+~0.3 s more, so gradient-based methods (active subspaces with exact gradients, MAP/Laplace/HMC calibration in the steady
+regime) become cheap. The confined Hopf point is Re_c ≈ 48.9 (Ubar-based), and λ₁ is a smooth stability margin: steady
+boxes should stay below ~45, unsteady ones above ~55, and a sample's regime is classified in ~5 s (λ₁ sign) instead of
+an IPCS run. Steady states above Re_c are returned `OK` with `stable = False`, and the S6 adapter must not mix them with
+time-averaged unsteady outputs.

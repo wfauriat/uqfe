@@ -1,4 +1,4 @@
-"""Verification ladder (PLAN §8, S2): manufactured and exact solutions with measured convergence orders.
+"""Verification ladder (PLAN §8, S2-S3): manufactured and exact solutions with measured convergence orders.
 
     python -m ufe.verification [--quick] [--out docs/verification]
 
@@ -20,7 +20,7 @@ from ufe.mesh import Mesh, annulus, rectangle
 from ufe.physics import TaylorHoodOperators
 from ufe.solvers import IPCS, SteadyNS
 
-__all__ = ["orders", "poisson_mms", "stokes_mms", "infsup", "kovasznay", "taylor_green", "main"]
+__all__ = ["orders", "poisson_mms", "stokes_mms", "infsup", "kovasznay", "taylor_green", "hopf_growth", "main"]
 
 PI = np.pi
 
@@ -187,15 +187,16 @@ def _kovasznay(nu=1 / 40):
     return u, gu, p
 
 
-def kovasznay(ns=(2, 4, 8, 16), nu=1 / 40):
-    """Steady NS, Re = 40, on [-0.5, 1] x [-0.5, 1.5] (Picard-Oseen): velocity L2 ~ h^3, pressure L2 ~ h^2."""
+def kovasznay(ns=(2, 4, 8, 16), nu=1 / 40, method="picard"):
+    """Steady NS, Re = 40, on [-0.5, 1] x [-0.5, 1.5] (Picard-Oseen or Newton): velocity L2 ~ h^3, pressure L2 ~ h^2.
+    ``iterations``: Picard linear solves / Newton steps from the Stokes solution."""
     u, gu, p = _kovasznay(nu)
     rows = []
     for n in ns:
         m = rectangle(3 * n, 4 * n, -0.5, 1.0, -0.5, 1.5, jitter=0.1)
         ops = _th(m)
         s = SteadyNS(ops, nu, {t: (lambda x, t_, u=u: u(x)) for t in m.tags}, pin_pressure=True)
-        r = s.solve(tol=1e-12)
+        r = s.solve(tol=1e-12, method=method)
         rows.append(dict(n=n, h=_h(m), ndof=2 * ops.nd + ops.nv, iterations=r.iterations,
                          uL2=ops.V.l2_error(r.U, u), uH1=ops.V.h1_error(r.U, gu), pL2=_p_error(ops.Q, r.p, p)))
     return rows
@@ -248,6 +249,51 @@ def taylor_green(n=16, nu=0.01, T=0.5, dts=(0.02, 0.01, 0.005, 0.0025, 0.00125))
 
 
 # ----------------------------------------------------------------------------------------------- report
+# ------------------------------------------------------------------------------------- linear stability (S3c)
+def _extrema(t, y):
+    i = np.where((y[1:-1] > y[:-2]) & (y[1:-1] >= y[2:]))[0] + 1
+    j = np.where((y[1:-1] < y[:-2]) & (y[1:-1] <= y[2:]))[0] + 1
+    return i, j
+
+
+def hopf_growth(level="level0", Re=55.0, Ubar=1.0, dt=5e-4, T=10.0, eps=1e-4, t_fit=3.0):
+    """Independent check of the leading eigenvalue: IPCS started from the steady state plus ``eps Ubar Re(mode)``
+    (no ramp) on the cylinder channel; the growth rate and angular frequency of the lift oscillation over
+    ``t >= t_fit`` (linear stage) are compared with ``lambda_1`` of the steady solver's linearisation."""
+    import time
+
+    from ufe.cases import PRESETS
+    from ufe.cases.cylinder_channel import setup as cyl_setup
+    from ufe.solvers.stability import leading_eigenpairs
+
+    t0 = time.time()
+    base = PRESETS["dfg-2d2"].replace(mesh={"level": level}, physics={"Ubar": Ubar, "nu": Ubar * 0.1 / Re, "ramp": 0.0},
+                                      numerics={"dt": dt, "T": T})
+    St = cyl_setup(base.replace(numerics={"solver": "steady"}))
+    r = St.solver.solve(continuation_nu0=Ubar * St.D / 20)
+    lam = leading_eigenpairs(St.solver, r, n_eig=1, shifts=(1j * St.omega_guess,))
+    lam1, mode = lam.leading, lam.modes[:, 0]
+    nd = St.solver.nd
+    Si = cyl_setup(base, mesh=St.mesh)
+    s = Si.solver
+    s.set_initial(r.U + eps * Ubar * np.column_stack([mode[:nd].real, mode[nd:2 * nd].real]), r.p)
+    t, cl = np.empty(int(round(T / dt))), np.empty(int(round(T / dt)))
+    for n in range(len(t)):
+        s.step()
+        t[n], cl[n] = s.t, Si.qoi()["cl"]
+    imax, imin = _extrema(t, cl)
+    k = min(len(imax), len(imin))
+    tm = 0.5 * (t[imax[:k]] + t[imin[:k]])
+    amp = 0.5 * np.abs(cl[imax[:k]] - cl[imin[:k]])
+    w = tm >= t_fit
+    sigma = float(np.polyfit(tm[w], np.log(amp[w]), 1)[0])
+    tw = t[imax][t[imax] >= t_fit]
+    omega = float(2 * np.pi / np.mean(np.diff(tw)))
+    return dict(level=level, Re=Re, Ubar=Ubar, dt=dt, lambda_re=lam1.real, lambda_im=lam1.imag, sigma_ipcs=sigma,
+                omega_ipcs=omega, amp_first=float(amp[w][0]), amp_last=float(amp[-1]), cl_mean=float(cl.mean()),
+                wall=time.time() - t0, t=t, cl=cl)
+
+
 def _table(rows, keys, okeys=()):
     head = "| " + " | ".join(keys + [f"order {k}" for k in okeys]) + " |"
     sep = "|" + "---|" * (len(keys) + len(okeys))
@@ -279,13 +325,15 @@ def main(argv=None) -> int:
                                 ["uL2", "uH1", "pL2"]),
         "inf-sup constant (Taylor-Hood)": (infsup((4, 8, 12, 16)), ["n", "h", "beta"], []),
         "inf-sup constant (P1/P1, unstable)": (infsup((4, 8, 12, 16), kv=1), ["n", "h", "beta"], []),
-        "Kovasznay (Re = 40)": (kovasznay((2, 4, 8) if q else (2, 4, 8, 16)), ["n", "h", "iterations", "uL2",
-                                                                               "uH1", "pL2"], ["uL2", "uH1", "pL2"]),
+        "Kovasznay (Re = 40), Picard": (kovasznay((2, 4, 8) if q else (2, 4, 8, 16)),
+                                        ["n", "h", "iterations", "uL2", "uH1", "pL2"], ["uL2", "uH1", "pL2"]),
+        "Kovasznay (Re = 40), Newton": (kovasznay((2, 4, 8) if q else (2, 4, 8, 16), method="newton"),
+                                        ["n", "h", "iterations", "uL2", "uH1", "pL2"], ["uL2", "uH1", "pL2"]),
         "Taylor-Green, IPCS, dt refinement (16x16 P2)": (
             taylor_green(dts=(0.02, 0.01, 0.005, 0.0025) if q else (0.02, 0.01, 0.005, 0.0025, 0.00125)),
             ["dt", "uL2_exact", "pL2_exact", "du", "dp"], ["du", "dp"]),
     }
-    md = ["# S2 verification ladder (generated by `python -m ufe.verification`)", "",
+    md = ["# Verification ladder, S2 + S3 (generated by `python -m ufe.verification`)", "",
           "Observed order = slope between successive rows (h: largest cell edge; for Taylor-Green the self-convergence "
           "differences `du`, `dp` between successive dt isolate the temporal error).", ""]
     for name, (rows, keys, okeys) in res.items():
@@ -311,7 +359,7 @@ def _figure(res, path):
         axs[0].loglog([r["h"] for r in rows], [r["L2"] for r in rows], "o-", color=c, label=name[9:])
     axs[0].set_title("Poisson MMS, L2 error", fontsize=10)
     for k, c in (("uL2", "#257de0"), ("uH1", "#00b894"), ("pL2", "#f47230")):
-        for name, ls in (("Stokes, Taylor-Hood", "-"), ("Kovasznay (Re = 40)", "--")):
+        for name, ls in (("Stokes, Taylor-Hood", "-"), ("Kovasznay (Re = 40), Newton", "--")):
             rows = res[name][0]
             axs[1].loglog([r["h"] for r in rows], [r[k] for r in rows], "o" + ls, color=c,
                           label=f"{k} ({name.split(',')[0].split(' (')[0]})")

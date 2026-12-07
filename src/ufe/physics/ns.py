@@ -2,12 +2,14 @@
 
 All operators are ``Aᵀ W B`` forms of the spaces' evaluation operators (PLAN D6).  The convective term
 ``int (u . grad u_c) phi_i`` is evaluated at run time either with sparse mat-vecs (``convect``) or with a fused numba
-element loop on the per-quadrature-point physical gradients (``convect_fast``, same result to round-off).
+element loop on the per-quadrature-point physical gradients (``convect_fast``, same result to round-off).  The steady
+solvers use its matrix ``C(w)`` (Picard) and its Jacobian ``C(w) + C'(w)`` (Newton, S3).
 """
 
 from __future__ import annotations
 
 import numpy as np
+import scipy.sparse as sp
 
 from ufe.fem.space import Space, form
 
@@ -84,6 +86,26 @@ class TaylorHoodOperators:
         q = o.val @ U
         gx, gy = o.dx @ U, o.dy @ U
         return o.val.T @ (self.wq[:, None] * (q[:, [0]] * gx + q[:, [1]] * gy))
+
+    def convection_matrix(self, W: np.ndarray) -> sp.csr_matrix:
+        """``C(w)_ij = int (w . grad phi_j) phi_i`` (same for both velocity components); ``C(u) u_c = convect(u)_c``."""
+        o = self._ov
+        wq = o.val @ W
+        return (form(o.val, o.dx, self.wq, wq[:, 0]) + form(o.val, o.dy, self.wq, wq[:, 1])).tocsr()
+
+    def convection_jacobian(self, W: np.ndarray) -> sp.csr_matrix:
+        """Jacobian of ``u -> convect(u)`` at ``w``, a ``(2 nd, 2 nd)`` block matrix (component-major unknowns)::
+
+            [[C(w) + C'_xx(w), C'_xy(w)], [C'_yx(w), C(w) + C'_yy(w)]],   C'_cd(w)_ij = int phi_j (d_d w_c) phi_i
+
+        ``C'`` is the matrix of ``(du . grad) w``; Picard keeps ``C`` only."""
+        o = self._ov
+        C = self.convection_matrix(W)
+        g = [[o.dx @ W[:, c], o.dy @ W[:, c]] for c in range(2)]          # g[c][d] = d_d w_c at quadrature points
+        blk = [[form(o.val, o.val, self.wq, g[c][d]) for d in range(2)] for c in range(2)]
+        blk[0][0] = blk[0][0] + C
+        blk[1][1] = blk[1][1] + C
+        return sp.bmat(blk).tocsr()
 
     def convect_fast(self, U: np.ndarray) -> np.ndarray:
         """Same as :meth:`convect` (to round-off) via the fused numba element loop."""
