@@ -1,6 +1,11 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "ufe"
 version = "0.1.0"
+description = "Owned 2D finite-element incompressible flow solver (Taylor-Hood, IPCS) for UQ studies"
 requires-python = ">=3.13"
 dependencies = [
     "matplotlib>=3.11.2",
@@ -11,8 +16,32 @@ dependencies = [
     "scipy>=1.18.1",
 ]
 
+[project.scripts]
+ufe = "ufe.__main__:main"
+
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.6",
+    "uqkit",
 ]
+
+[tool.uv.sources]
+uqkit = { path = "uq", editable = true }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q -m 'not slow'"
+markers = ["slow: long solver runs (DFG benchmarks, convergence studies)"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+src = ["src", "tests"]
+include = ["src/**/*.py", "tests/**/*.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]

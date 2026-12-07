@@ -17,3 +17,6 @@ integration/runs/
 docs/theory/theory.log
 # local environments
 .venv/
+# build artefacts and default solver output
+*.egg-info/
+runs/

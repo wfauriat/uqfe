@@ -1,0 +1,106 @@
+"""Taylor-Hood (P2 velocity / P1 pressure) operator set for incompressible Navier-Stokes, density 1.
+
+All operators are ``Aᵀ W B`` forms of the spaces' evaluation operators (PLAN D6).  The convective term
+``int (u . grad u_c) phi_i`` is evaluated at run time either with sparse mat-vecs (``convect``) or with a fused numba
+element loop on the per-quadrature-point physical gradients (``convect_fast``, same result to round-off).
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from ufe.fem.space import Space, form
+
+try:
+    from numba import njit
+except ImportError:                     # numba is optional: the sparse path is always available
+    njit = None
+
+__all__ = ["TaylorHoodOperators"]
+
+if njit is not None:
+    @njit(cache=True)
+    def _convect_kernel(cell_dofs, G, wdet, U, phi, out):
+        nt, nq, nl = G.shape[0], G.shape[1], G.shape[2]
+        ux = np.empty(nl)
+        uy = np.empty(nl)
+        for t in range(nt):
+            for a in range(nl):
+                d = cell_dofs[t, a]
+                ux[a] = U[d, 0]
+                uy[a] = U[d, 1]
+            for q in range(nq):
+                uq = 0.0
+                vq = 0.0
+                dux = 0.0
+                duy = 0.0
+                dvx = 0.0
+                dvy = 0.0
+                for a in range(nl):
+                    uq += phi[q, a] * ux[a]
+                    vq += phi[q, a] * uy[a]
+                    dux += G[t, q, a, 0] * ux[a]
+                    duy += G[t, q, a, 1] * ux[a]
+                    dvx += G[t, q, a, 0] * uy[a]
+                    dvy += G[t, q, a, 1] * uy[a]
+                cu = wdet[t, q] * (uq * dux + vq * duy)
+                cv = wdet[t, q] * (uq * dvx + vq * dvy)
+                for a in range(nl):
+                    d = cell_dofs[t, a]
+                    out[d, 0] += phi[q, a] * cu
+                    out[d, 1] += phi[q, a] * cv
+
+
+class TaylorHoodOperators:
+    """Constant operators of the Taylor-Hood discretisation on spaces ``V`` (P2) and ``Q`` (P1) sharing a geometry."""
+
+    def __init__(self, V: Space, Q: Space, degree: int = 5) -> None:
+        if V.k != 2 or Q.k != 1:
+            raise ValueError("Taylor-Hood needs V = P2 and Q = P1")
+        if V.mesh is not Q.mesh or V.geometry.order != Q.geometry.order:
+            raise ValueError("V and Q must share the mesh and the geometry order")
+        self.V, self.Q, self.mesh, self.degree = V, Q, V.mesh, degree
+        self.nd, self.nv = V.ndof, Q.ndof
+        ov, oq = V.ops(degree), Q.ops(degree)
+        self._ov, self._oq = ov, oq
+        wq = ov.wq
+        self.wq = wq
+        self.M2 = form(ov.val, ov.val, wq)                                   # P2 mass
+        self.K2 = (form(ov.dx, ov.dx, wq) + form(ov.dy, ov.dy, wq)).tocsr()  # P2 stiffness
+        self.Kp = (form(oq.dx, oq.dx, wq) + form(oq.dy, oq.dy, wq)).tocsr()  # P1 stiffness
+        self.Dx = form(oq.val, ov.dx, wq)                                    # (nv x nd)  int psi_i d_x phi_j
+        self.Dy = form(oq.val, ov.dy, wq)
+        self.Gx = form(ov.val, oq.dx, wq)                                    # (nd x nv)  int phi_j d_x psi_i
+        self.Gy = form(ov.val, oq.dy, wq)
+        self.m1 = np.asarray(oq.val.T @ wq).ravel()                         # lumped P1 mass
+        self._cd = np.ascontiguousarray(V.cell_dofs, dtype=np.int64)
+        self._G = np.ascontiguousarray(ov.phys_grad)
+        self._wdet = np.ascontiguousarray(ov.geo.wdet)
+        self._phi = np.ascontiguousarray(ov.phi)
+
+    def convect(self, U: np.ndarray) -> np.ndarray:
+        """``int (u . grad u_c) phi_i`` for both components, ``U (nd, 2)`` -> ``(nd, 2)`` (sparse path)."""
+        o = self._ov
+        q = o.val @ U
+        gx, gy = o.dx @ U, o.dy @ U
+        return o.val.T @ (self.wq[:, None] * (q[:, [0]] * gx + q[:, [1]] * gy))
+
+    def convect_fast(self, U: np.ndarray) -> np.ndarray:
+        """Same as :meth:`convect` (to round-off) via the fused numba element loop."""
+        if njit is None:
+            return self.convect(U)
+        out = np.zeros((self.nd, 2))
+        _convect_kernel(self._cd, self._G, self._wdet, np.ascontiguousarray(U), self._phi, out)
+        return out
+
+    def vorticity_p1(self, U: np.ndarray) -> np.ndarray:
+        """Vertex vorticity: lumped L2 projection of ``dv/dx - du/dy``."""
+        return (self.Dx @ U[:, 1] - self.Dy @ U[:, 0]) / self.m1
+
+    def hrz_lumped_mass(self) -> np.ndarray:
+        """HRZ-lumped P2 mass: element diagonal scaled to preserve the cell area (positive weights)."""
+        o = self._ov
+        d = np.einsum("tq,qa->ta", o.geo.wdet, self._phi ** 2)
+        area = o.geo.wdet.sum(axis=1)
+        loc = area[:, None] * d / d.sum(axis=1, keepdims=True)
+        return np.bincount(self._cd.ravel(), weights=loc.ravel(), minlength=self.nd)

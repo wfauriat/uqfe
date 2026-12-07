@@ -324,3 +324,19 @@ Safeguards: disjoint directories, spec §9 working agreement, per-WP short repor
 * **Caveats**: truth runs share the mesh with the training runs (no discretisation error in the synthetic data; a level-1 truth is the next step for a non-trivial inverse-crime test); quick settings (400-2000 SMC particles); 3 parameters only.
 * **Repository / environment**: a local `uqfe` branch now tracks `origin/uqfe` (an accidental pull of `origin/uqfe` into local `main` was undone; `main` = `origin/main` again). Root `pyproject.toml` (project `ufe`, `requires-python >= 3.13`; the workstation venv runs Python 3.14) and `uv.lock` are committed: they supersede the Python 3.11 assumption of §12.6.
 * **A.5 / A.7 open decisions unchanged**: Stage C part 2 (U6-U7) go, now possibly preceded by a short U3/U5 fix round for O1-O3; solver-track go (S1-S2, then S3-S5); parameter priorities and geometry freedom for the first real study.
+
+### A.9 Update (2026-12-07, evening): S1–S2 done (solver package `ufe`, FE hardening, verification ladder)
+
+* **Go given by the user** for S1–S2. Spec and outcome: `docs/specs/S1_S2_SPEC.md` (§7 = outcome). Prototypes `toy/`, `bench/`, `integration/` untouched.
+* **S1**: `src/ufe` (mesh with string tags and exact curves, P1/P2 spaces, affine/isoparametric geometry, `Qᵀ W Q` forms, Taylor–Hood operators,
+  IPCS with tagged BCs and restart state, coupled steady Picard–Oseen solver, QoIs, case family `cylinder_channel`, runner + CLI). Regression:
+  identical to the prototype to round-off on its mesh, same speed. Run identity = canonical-JSON sha256 (equal to uqkit's); `Status` codes mirror uqkit
+  (contract test). `uv sync` now installs `ufe` + `uqkit` (root `pyproject.toml` has a build system; uqkit is a path source of the dev group).
+* **S2**: verification ladder green (orders as theory, report `docs/verification/S2_VERIFICATION.md`); DFG reference intervals and 2D-1 spectral values
+  **checked at the source** (`src/ufe/cases/dfg_reference.py`). Isoparametric level 2 (new, ≈ 9k cells): all DFG 2D-1/2D-2 quantities inside the
+  intervals, 2D-1 within 0.06 % of the reference. Level 1: 2D-2 inside, 2D-1 Δp 0.3 % high. Level 0: lift-type outputs ~2 % off.
+  **Finding**: the level-0 lift error is spatial resolution, not the polygonal cylinder and not dt (the prototype README was wrong on this).
+* Tests: 36 fast (~25 s) + 5 slow DFG tests (`pytest -m slow`); ruff clean.
+* **M1 gate**: U side done (A.1); S side (S1–S2) now done → **M1 can be closed** after the user's review.
+* Open decisions (A.5 updated): S3–S5 go (Newton, template mesh + morphing, invariant outputs) and/or U6–U7; which mesh level the first real
+  UQ study uses (level 0 vs level 1, or both as a fidelity axis); rotational IPCS only if pressure outputs require it.

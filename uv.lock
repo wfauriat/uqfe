@@ -750,7 +750,7 @@ wheels = [
 [[package]]
 name = "ufe"
 version = "0.1.0"
-source = { virtual = "." }
+source = { editable = "." }
 dependencies = [
     { name = "matplotlib" },
     { name = "numba" },
@@ -764,6 +764,7 @@ dependencies = [
 dev = [
     { name = "pytest" },
     { name = "ruff" },
+    { name = "uqkit" },
 ]
 
 [package.metadata]
@@ -780,4 +781,24 @@ requires-dist = [
 dev = [
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "ruff", specifier = ">=0.17.6" },
+    { name = "uqkit", editable = "uq" },
 ]
+
+[[package]]
+name = "uqkit"
+version = "0.1.0"
+source = { editable = "uq" }
+dependencies = [
+    { name = "numpy" },
+    { name = "scipy" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "matplotlib", marker = "extra == 'plot'" },
+    { name = "numpy" },
+    { name = "pytest", marker = "extra == 'test'" },
+    { name = "scikit-learn", marker = "extra == 'test'" },
+    { name = "scipy" },
+]
+provides-extras = ["test", "plot"]
