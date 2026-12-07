@@ -11,11 +11,29 @@ Model, with ``u in [0,1]^d``, ``f ~ GP(mu, k)`` and ``y_i = f(u_i) + e_i``, ``e_
 
 ``theta = (log l_1..log l_d, log sf2 [, log sn2])`` is fitted by L-BFGS-B with random restarts.
 The mean is a fixed constant per output (``"constant"``: training mean, ``"zero"`` or a float),
-not a hyperparameter, so the gradient above is exact.  A fixed small jitter
-(``1e-10 * var(y)``) is added to the diagonal and escalated by x10 on Cholesky failure.
+not a hyperparameter, so the gradient above is exact.
+
+Robustness (U3.1, see DECISIONS D18):
+
+* outputs are centred and **standardised** inside ``fit`` (one rms scale per output, or one
+  pooled scale for a shared-kernel multi-output group) and un-standardised in
+  ``predict`` / ``gradient`` / ``loo_*`` and in the reported hyperparameters;
+* a **relative nugget** ``nugget * sf2`` is added to the covariance diagonal (default ``1e-8``,
+  part of the model: ``K_y = sf2 (kappa + nugget I) + sn2 I``); on Cholesky failure extra jitter is
+  escalated x10;
+* predictive variance is **floored** at ``nugget * sf2`` (never 0 or negative); a
+  ``UserWarning`` is issued when the raw variance was negative beyond rounding (ill-conditioning);
+* hyperparameters live in tight, documented bounds (``length_scale_bounds``, default
+  ``[0.02, 10]`` in unit-cube coordinates; ``sf2 in [1e-3, 1e3]`` and ``sn2 in [1e-9, 1]`` in
+  standardised units) and the optimiser maximises ``LML + log prior`` with weak Gaussian priors on
+  ``log l`` (centre ``log 0.5``, sd 2) and ``log sf2`` (centre 0, sd 2.5), which removes the
+  length-scale / signal-variance ridge of very smooth data.  ``log_marginal_likelihood`` itself
+  is the pure likelihood (no prior).
 """
 
 from __future__ import annotations
+
+import warnings
 
 import numpy as np
 from scipy.linalg import LinAlgError, cho_solve, cholesky, solve_triangular
@@ -26,6 +44,8 @@ from uqkit.surrogate._common import check_fit_inputs, check_points, kernel_and_g
 __all__ = ["GaussianProcess"]
 
 _LOG2PI = np.log(2.0 * np.pi)
+_PRIOR_LS_SD = 2.0   # sd of the log length-scale prior (centre log 0.5)
+_PRIOR_SF_SD = 2.5   # sd of the log signal-variance prior (centre 0, standardised units)
 
 
 def _chol(Ky: np.ndarray, scale: float) -> tuple[np.ndarray, np.ndarray]:
@@ -43,9 +63,11 @@ def _chol(Ky: np.ndarray, scale: float) -> tuple[np.ndarray, np.ndarray]:
 class _Core:
     """One kernel with one hyperparameter set, ``m`` right-hand sides sharing it."""
 
-    def __init__(self, kernel: str, d: int, learn_noise: bool, noise_fixed: float):
+    def __init__(self, kernel: str, d: int, learn_noise: bool, noise_fixed: float,
+                 nugget: float, ls_bounds: tuple[float, float], prior: bool):
         self.kernel, self.d = kernel, d
         self.learn_noise, self.noise_fixed = learn_noise, noise_fixed
+        self.nugget, self.ls_bounds, self.prior = nugget, ls_bounds, prior
 
     # -- covariance ---------------------------------------------------------------------------
     def _unpack(self, theta):
@@ -59,14 +81,14 @@ class _Core:
         Q = (self.U[:, None, :] - self.U[None, :, :]) ** 2 / ls**2
         k, g = kernel_and_g(self.kernel, Q.sum(-1))
         Ky = s2 * k
-        Ky[np.diag_indices_from(Ky)] += sn2 + self.hetero + self.jit
+        Ky[np.diag_indices_from(Ky)] += s2 * self.nugget + sn2 + self.hetero
         return Ky, k, g, Q, s2, sn2
 
     def lml(self, theta, grad: bool = True):
         """Log marginal likelihood (summed over outputs) and optionally its gradient."""
         n, m = self.Yc.shape
         Ky, k, g, Q, s2, sn2 = self._assemble(theta)
-        L, Ky = _chol(Ky, self.jit)
+        L, Ky = _chol(Ky, s2 * max(self.nugget, 1e-10))
         alpha = cho_solve((L, True), self.Yc)
         val = (-0.5 * np.sum(self.Yc * alpha) - m * np.sum(np.log(np.diag(L)))
                - 0.5 * n * m * _LOG2PI)
@@ -77,33 +99,30 @@ class _Core:
         gr = np.empty_like(theta)
         for j in range(self.d):
             gr[j] = 0.5 * np.sum(Wm * (s2 * g * Q[:, :, j]))
-        gr[self.d] = 0.5 * np.sum(Wm * (s2 * k))
+        gr[self.d] = 0.5 * (np.sum(Wm * (s2 * k)) + s2 * self.nugget * np.trace(Wm))
         if self.learn_noise:
             gr[self.d + 1] = 0.5 * sn2 * np.trace(Wm)
         return val, gr
 
     # -- fitting ------------------------------------------------------------------------------
     def fit(self, U, Yc, hetero, theta0=None, optimize=True, n_restarts=3, rng=None):
-        n, _ = Yc.shape
+        """``Yc`` is centred and standardised (unit mean square); ``hetero`` in the same units."""
         self.U, self.Yc, self.hetero = U, Yc, hetero
-        v = float(np.mean(Yc**2))
-        v = v if v > 1e-300 else 1.0
-        self.var_y = v
-        self.jit = 1e-10 * v
         d = self.d
         if optimize:
-            lo = np.r_[np.full(d, np.log(0.02)), np.log(v * 1e-4)]
-            hi = np.r_[np.full(d, np.log(100.0)), np.log(v * 1e4)]
+            l0, l1 = np.log(self.ls_bounds[0]), np.log(self.ls_bounds[1])
+            lo = np.r_[np.full(d, l0), np.log(1e-3)]
+            hi = np.r_[np.full(d, l1), np.log(1e3)]
             if self.learn_noise:
-                lo, hi = np.r_[lo, np.log(v * 1e-9)], np.r_[hi, np.log(v)]
-            starts = [np.r_[np.full(d, np.log(0.5)), np.log(v)]]
+                lo, hi = np.r_[lo, np.log(1e-9)], np.r_[hi, 0.0]
+            lstart = np.log(min(max(0.5, self.ls_bounds[0] * 2), self.ls_bounds[1]))
+            starts = [np.r_[np.full(d, lstart), 0.0]]
             if self.learn_noise:
-                starts[0] = np.r_[starts[0], np.log(0.01 * v)]
+                starts[0] = np.r_[starts[0], np.log(0.01)]
             for _ in range(n_restarts):
-                s = np.r_[rng.uniform(np.log(0.05), np.log(2.0), d),
-                          np.log(v) + rng.uniform(np.log(0.3), np.log(3.0))]
+                s = np.r_[rng.uniform(np.log(0.05), np.log(2.0), d), rng.uniform(-1.0, 1.0)]
                 if self.learn_noise:
-                    s = np.r_[s, np.log(v) + rng.uniform(np.log(1e-4), np.log(0.1))]
+                    s = np.r_[s, rng.uniform(np.log(1e-4), np.log(0.1))]
                 starts.append(s)
 
             def obj(th):
@@ -113,7 +132,14 @@ class _Core:
                     return 1e25, np.zeros_like(th)
                 if not np.isfinite(val):
                     return 1e25, np.zeros_like(th)
-                return -val, -gr
+                val, gr = -val, -gr
+                if self.prior:  # MAP: weak Gaussian priors on log l and log sf2
+                    z = (th[:d] - np.log(0.5)) / _PRIOR_LS_SD
+                    val += 0.5 * np.sum(z * z) + 0.5 * (th[d] / _PRIOR_SF_SD) ** 2
+                    gr = gr.copy()
+                    gr[:d] += z / _PRIOR_LS_SD
+                    gr[d] += th[d] / _PRIOR_SF_SD**2
+                return val, gr
 
             best = None
             for s in starts:
@@ -128,9 +154,12 @@ class _Core:
         self.theta = theta
         self._finalise()
 
+    def theta_s2(self) -> float:
+        return float(np.exp(self.theta[self.d]))
+
     def _finalise(self):
         Ky, *_ = self._assemble(self.theta)
-        self.L, _ = _chol(Ky, self.jit)
+        self.L, _ = _chol(Ky, self.theta_s2() * max(self.nugget, 1e-10))
         self.alpha = cho_solve((self.L, True), self.Yc)
         self.ls, self.s2, self.sn2 = self._unpack(self.theta)
         self.lml_value = self.lml(self.theta, grad=False)
@@ -147,7 +176,13 @@ class _Core:
         if not return_var:
             return mean, None
         v = solve_triangular(self.L, ks.T, lower=True)
-        var = np.maximum(self.s2 - np.sum(v * v, axis=0), 0.0)
+        raw = self.s2 - np.sum(v * v, axis=0)
+        floor = self.s2 * max(self.nugget, 1e-12)
+        if np.any(raw < -1e-10 * self.s2):
+            warnings.warn("GaussianProcess: negative predictive variance (ill-conditioned "
+                          "covariance); floored at nugget * signal variance", UserWarning,
+                          stacklevel=3)
+        var = np.maximum(raw, floor)
         if include_noise:
             var = var + self.sn2
         return mean, var
@@ -176,12 +211,20 @@ class GaussianProcess:
         (log-likelihoods add) if True, else ``m`` independent GPs.
     n_restarts : extra random L-BFGS-B starts besides the default start.
     optimize : if False use ``length_scales`` / ``signal_variance`` (and ``noise_variance``) as is.
+    nugget : relative diagonal nugget ``nugget * sf2`` (default ``1e-8``), also the predictive
+        variance floor.
+    length_scale_bounds : ``(low, high)`` for every ARD length scale in unit-cube coordinates.
+    prior : add the weak log-priors described in the module docstring to the optimised objective.
+
+    ``noise_variance``, ``signal_variance`` and the reported ``*_`` hyperparameters are in the
+    original output units (outputs are standardised internally).
     """
 
     def __init__(self, kernel: str = "matern52", noise_variance: float | str = 0.0,
                  mean: float | str = "constant", shared_kernel: bool = True, n_restarts: int = 3,
                  seed: int = 0, optimize: bool = True, length_scales=None,
-                 signal_variance: float | None = None):
+                 signal_variance: float | None = None, nugget: float = 1e-8,
+                 length_scale_bounds: tuple[float, float] = (0.02, 10.0), prior: bool = True):
         kernel_and_g(kernel, np.zeros((1, 1)))
         if noise_variance != "learn" and (not np.isscalar(noise_variance) or noise_variance < 0):
             raise ValueError("noise_variance must be 'learn' or a non-negative float")
@@ -190,6 +233,10 @@ class GaussianProcess:
         self.kernel, self.noise_variance, self.mean = kernel, noise_variance, mean
         self.shared_kernel, self.n_restarts, self.seed = shared_kernel, n_restarts, seed
         self.optimize, self._ls0, self._sf0 = optimize, length_scales, signal_variance
+        if not nugget >= 0 or not 0 < length_scale_bounds[0] < length_scale_bounds[1]:
+            raise ValueError("need nugget >= 0 and 0 < length_scale_bounds[0] < [1]")
+        self.nugget, self.prior = nugget, prior
+        self.length_scale_bounds = tuple(length_scale_bounds)
         self._cores: list[_Core] = []
 
     # -- fit ----------------------------------------------------------------------------------
@@ -211,17 +258,23 @@ class GaussianProcess:
         learn = self.noise_variance == "learn"
         nf = 0.0 if learn else float(self.noise_variance)
         groups = [np.arange(m)] if (self.shared_kernel or m == 1) else [[j] for j in range(m)]
-        self._groups, self._cores = groups, []
+        self._groups, self._cores, self._scales = groups, [], []
         for cols in groups:
-            core = _Core(self.kernel, d, learn, nf)
+            R = Y[:, cols] - mu[cols]
+            scale = float(np.sqrt(np.mean(R * R)))
+            scale = scale if scale > 1e-150 else 1.0
+            core = _Core(self.kernel, d, learn, nf / scale**2, self.nugget,
+                         self.length_scale_bounds, self.prior)
             theta0 = None
             if not self.optimize:
                 ls = np.broadcast_to(np.asarray(self._ls0, dtype=float), (d,))
-                theta0 = np.r_[np.log(ls), np.log(self._sf0)]
+                theta0 = np.r_[np.log(ls), np.log(self._sf0 / scale**2)]
                 if learn:
-                    theta0 = np.r_[theta0, np.log(max(nf, 1e-12))]
-            core.fit(U, Y[:, cols] - mu[cols], hetero, theta0, self.optimize, self.n_restarts, rng)
+                    theta0 = np.r_[theta0, np.log(max(nf / scale**2, 1e-12))]
+            core.fit(U, R / scale, hetero / scale**2, theta0, self.optimize, self.n_restarts, rng)
+            core.scale = scale
             self._cores.append(core)
+            self._scales.append(scale)
         return self
 
     # -- hyperparameters ----------------------------------------------------------------------
@@ -233,29 +286,40 @@ class GaussianProcess:
 
     @property
     def signal_variance_(self):
-        a = np.array([c.s2 for c in self._cores])
+        a = np.array([c.s2 * c.scale**2 for c in self._cores])
         return float(a[0]) if len(a) == 1 else a
 
     @property
     def noise_variance_(self):
-        a = np.array([c.sn2 for c in self._cores])
+        a = np.array([c.sn2 * c.scale**2 for c in self._cores])
         return float(a[0]) if len(a) == 1 else a
 
     @property
     def log_marginal_likelihood_(self) -> float:
         """Log marginal likelihood at the fitted hyperparameters (sum over outputs)."""
-        return float(sum(c.lml_value for c in self._cores))
+        return float(sum(self._lml_orig(c, c.lml_value) for c in self._cores))
+
+    def _lml_orig(self, c: _Core, val: float) -> float:
+        """LML of the standardised problem -> LML of the original data (Jacobian term)."""
+        n, m = c.Yc.shape
+        return float(val - n * m * np.log(c.scale))
 
     def log_marginal_likelihood(self, theta=None, return_grad: bool = False):
         """LML (and gradient) at log-hyperparameters ``theta = (log l, log sf2[, log sn2])``.
 
-        Single-kernel fits only; ``theta=None`` uses the fitted values.
+        Single-kernel fits only; ``theta=None`` uses the fitted values.  ``theta`` and the value
+        refer to the original output units (the likelihood of the unstandardised data).
         """
         if len(self._cores) != 1:
             raise ValueError("only available for a single shared kernel")
         c = self._cores[0]
-        th = c.theta if theta is None else np.asarray(theta, dtype=float)
-        return c.lml(th, grad=return_grad)
+        shift = np.zeros(self.d_ + 1 + int(c.learn_noise))
+        shift[self.d_:] = -2.0 * np.log(c.scale)
+        th = c.theta if theta is None else np.asarray(theta, dtype=float) + shift
+        out = c.lml(th, grad=return_grad)
+        if return_grad:
+            return self._lml_orig(c, out[0]), out[1]
+        return self._lml_orig(c, out)
 
     # -- prediction ---------------------------------------------------------------------------
     def _shape(self, A):
@@ -268,9 +332,9 @@ class GaussianProcess:
         var = np.empty_like(mean)
         for cols, c in zip(self._groups, self._cores, strict=True):
             mu, v = c.predict(U, return_std, include_noise)
-            mean[:, cols] = mu + self.mean_[cols]
+            mean[:, cols] = mu * c.scale + self.mean_[cols]
             if return_std:
-                var[:, cols] = v[:, None]
+                var[:, cols] = (v * c.scale**2)[:, None]
         if not return_std:
             return self._shape(mean)
         return self._shape(mean), self._shape(np.sqrt(var))
@@ -280,7 +344,7 @@ class GaussianProcess:
         U = check_points(U, self.d_)
         g = np.empty((U.shape[0], self.m_, self.d_))
         for cols, c in zip(self._groups, self._cores, strict=True):
-            g[:, cols, :] = c.gradient(U)
+            g[:, cols, :] = c.gradient(U) * c.scale
         return g[:, 0, :] if self._was_1d else g
 
     def loo_predict(self) -> tuple[np.ndarray, np.ndarray]:
@@ -289,13 +353,13 @@ class GaussianProcess:
         var = np.empty_like(self._Y)
         for cols, c in zip(self._groups, self._cores, strict=True):
             r, v = c.loo()
-            res[:, cols] = r
-            var[:, cols] = v[:, None]
+            res[:, cols] = r * c.scale
+            var[:, cols] = (v * c.scale**2)[:, None]
         return self._shape(self._Y - res), self._shape(var)
 
     def loo_residuals(self) -> np.ndarray:
         """Closed-form LOO residuals ``y_i - mu_{-i}(u_i) = [K^-1 (y-mu)]_i / [K^-1]_ii``."""
         res = np.empty_like(self._Y)
         for cols, c in zip(self._groups, self._cores, strict=True):
-            res[:, cols] = c.loo()[0]
+            res[:, cols] = c.loo()[0] * c.scale
         return self._shape(res)
