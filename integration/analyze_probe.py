@@ -26,7 +26,9 @@ from uqkit.reduce import FieldPCA  # noqa: E402
 from uqkit.surrogate import FieldSurrogate, GaussianProcess  # noqa: E402
 from uqkit.validation import kfold  # noqa: E402
 
-RUNS, OUT = os.path.join(HERE, "runs"), os.path.join(HERE, "results")
+RUNS = os.path.join(HERE, "runs")
+GP_OLD = os.environ.get("GP_OLD")          # path to a pre-U3.1 gp.py: reproduces the analysis with the old GP for a before/after comparison
+OUT = os.path.join(HERE, "results_oldgp" if GP_OLD else "results")
 os.makedirs(OUT, exist_ok=True)
 B, O, A, INK, MUTED = "#257de0", "#f47230", "#00b894", "#191919", "#666666"
 SEQ = LinearSegmentedColormap.from_list("seq", ["#f2f7fd", "#9cc4f0", "#257de0", "#0b2a52"])
@@ -54,6 +56,13 @@ def cyl(ax):
     ax.set_aspect("equal"); ax.set_xlim(0, G["L"]); ax.set_ylim(0, G["H"]); ax.set_xticks([]); ax.set_yticks([])
     for s in ax.spines.values():
         s.set_visible(False)
+
+
+if GP_OLD:
+    import importlib.util
+    _spec = importlib.util.spec_from_file_location("uqkit.surrogate._old_gp", GP_OLD)
+    _mod = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(_mod)
+    GaussianProcess = _mod.GaussianProcess
 
 
 def gp_factory():
