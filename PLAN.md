@@ -108,11 +108,11 @@ Not to be built yet: weak-form DSL, 3D, turbulence, MPI, adjoints (until the New
 | Item | Now (toy) | Upgrade path / when |
 |---|---|---|
 | Elements | Taylor–Hood P2/P1 | P3/P2 if accuracy needed; tets for 3D |
-| Geometry | straight chords (P1) → ~2 % on C_L,max at 3 k tri | curved isoparametric P2 boundary (M1) |
+| Geometry | straight chords (P1) → ~2 % on C_L,max at 3 k tri | curved isoparametric P2 boundary (S2) |
 | Time | IPCS, CN + AB2 (explicit convection) | rotational form; BDF2-EXT2; OIFS/semi-Lagrangian to lift the CFL limit (dt=1e-3 blew up, 5e-4 fine at h_min=0.004) |
 | Linear algebra | SuperLU, factor once | AMG/iterative + block preconditioners for 3D or > 3·10⁵ dofs |
 | Outflow | do-nothing, p=0 | backflow stabilisation if Re/forcing grows |
-| Mesher | DistMesh-style, topology varies | **fixed-topology template + morphing** (M2) — required for field UQ over geometry |
+| Mesher | DistMesh-style, topology varies | **fixed-topology template + morphing** (S4) — required for field UQ over geometry |
 | Start-up | cosine ramp of inflow over 0.5 | start from a restart state (skip transient) in UQ campaigns |
 
 ## 5. What will actually be hard for UQ on fields
@@ -144,7 +144,7 @@ Ladder (each rung reuses everything below): Stokes → steady NS (Re ≤ 40) →
 | Turbulence (RANS/LES) | extra transported fields, ν_t(x) in the diffusion operator | rule 1 (coefficients are fields) |
 | Heat / species | advection–diffusion with stabilisation | rule 2 |
 | Non-Newtonian ν(γ̇) | Newton/Picard, matrices no longer constant | rule 4 |
-| Moving/deforming geometry (shape optimisation, FSI) | ALE / mesh morphing | M2 mesh-morphing work |
+| Moving/deforming geometry (shape optimisation, FSI) | ALE / mesh morphing | S4 mesh-morphing work |
 | Time-dependent inflow, body forcing | RHS/BC functions of time; matrices unchanged | rule 3 |
 
 ## 7. UQ design
