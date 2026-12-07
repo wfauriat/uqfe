@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+*.npz
+bench/results_log*.txt
+toy/results/log_*.txt
