@@ -60,13 +60,19 @@ def clean_text(s):
     return redact(s).strip()
 
 
-def clean_obj(o):
+# fields carrying what one session says to another: kept in full (redacted only), never clipped
+FULL_FIELDS = {"prompt", "message", "append_system_prompt"}
+FULL_TOOLS = ("mcp__claude-code-remote__create_session", "mcp__claude-code-remote__send_message", "Agent", "SendMessage")
+
+
+def clean_obj(o, full_keys=()):
     if isinstance(o, str):
-        return redact(clip(o, MAX_INPUT_FIELD))
+        return redact(o)
     if isinstance(o, list):
         return [clean_obj(x) for x in o]
     if isinstance(o, dict):
-        return {k: clean_obj(v) for k, v in o.items()}
+        return {k: (redact(v) if k in full_keys and isinstance(v, str) else
+                    redact(clip(v, MAX_INPUT_FIELD)) if isinstance(v, str) else clean_obj(v)) for k, v in o.items()}
     return o
 
 
@@ -127,7 +133,8 @@ def normalise(records, header):
                 if bt == "text" and b.get("text", "").strip():
                     add(r, i, k="text", text=clean_text(b["text"]))
                 elif bt == "tool_use":
-                    add(r, i, k="call", tid=b.get("id"), name=b.get("name"), input=clean_obj(b.get("input") or {}))
+                    add(r, i, k="call", tid=b.get("id"), name=b.get("name"),
+                        input=clean_obj(b.get("input") or {}, FULL_FIELDS if b.get("name") in FULL_TOOLS else ()))
                 elif bt == "thinking" and r.get("thinkingDurationMs"):
                     add(r, i, k="thinking", ms=r["thinkingDurationMs"])
         elif t == "user":
@@ -236,7 +243,7 @@ def cmd_ingest(a):
         for th, (h, evs) in src.items():
             if th == a.thread or len(src) == 1:
                 for e in evs:
-                    if e["id"] not in byid:
+                    if e["id"] not in byid or a.refresh:
                         seq += 1; e["n"] = seq; byid[e["id"]] = e; added += 1
         origin = a.source
     else:
@@ -245,6 +252,8 @@ def cmd_ingest(a):
         for e in normalise(records, header):
             if e["id"] not in byid:
                 seq += 1; e["n"] = seq; byid[e["id"]] = e; added += 1
+            elif a.refresh:
+                e["n"] = byid[e["id"]].get("n", 0); byid[e["id"]] = e
         sid = next((r.get("sessionId") for r in records if r.get("sessionId")), None)
         if sid and sid not in header["sessions"]:
             header["sessions"].append(sid)
@@ -574,6 +583,7 @@ def main(argv=None):
         p.add_argument("--label"); p.add_argument("--note"); p.add_argument("--user-label"); p.add_argument("--assistant-label")
         p.add_argument("--default-user", choices=["human", "orchestrator"])
         p.add_argument("--orchestrator", help="session id of the orchestrating session (child threads)")
+        p.add_argument("--refresh", action="store_true", help="re-normalise events that are already in the store (after a tool fix)")
         if name == "sync":
             p.add_argument("--also", action="append", default=[], help="extra store dirs to include when rendering")
             p.add_argument("--out", default=os.path.join("transcripts", "local", "transcript.html")); p.add_argument("--title", default="Session transcript")
