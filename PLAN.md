@@ -186,7 +186,7 @@ Each WP gets a self-contained spec (inputs, outputs, interfaces, tests, definiti
 |---|---|---|---|
 | S1 | Package the prototype (`src/ufe`), `pytest`, config-hash run identity, status codes (CFL blow-up etc.), restart states | everything else builds on it; cheap | one-command toy run; failures reported, not NaN |
 | S2 | FE hardening: curved P2 boundary (isoparametric map), verification ladder (Poisson/Stokes MMS, Kovasznay, Taylor–Green), `k`-parametrised spaces | removes the known 2 % geometry error; trust | orders verified; DFG QoIs inside bands on two levels |
-| S3 | **Steady Newton solver** (+ optional linear-stability eigenproblem later) | smooth UQ slice 1, derivatives | DFG 2D-1 reproduced; Newton quadratic convergence |
+| S3 | **Steady Newton solver** (+ optional linear-stability eigenproblem later); spec: `docs/specs/S3_SPEC.md` | smooth UQ slice 1, derivatives | DFG 2D-1 reproduced; Newton quadratic convergence |
 | S4 | Case spec + parametric cylinder family: template mesh, **harmonic-extension deformation**, mesh-quality guards, tag registry | fixed-length samples for geometry UQ | same connectivity over the parameter box; smooth QoIs on 1-D sweeps (Re, R, cy) |
 | S5 | QoI & field extraction: forces, St fit, phase-invariant outputs (mean, RMS, harmonic amplitude fields, phase-locked snapshots), `FieldSpec` with mass matrix | what UQ consumes | outputs smooth along a Re sweep |
 | S6 | Model adapter implementing the UQ contract (`Model`, `Result`, status) + first real Dataset from existing `toy/results` | integration slice | UQ library runs a study on solver data |
@@ -362,3 +362,16 @@ Safeguards: disjoint directories, spec §9 working agreement, per-WP short repor
 * **Small known gaps** (not blocking): the inverse isoparametric map (`ufe.qoi._inverse_map`) does not report non-convergence; uqkit open items
   O1–O3 (`uq/docs/DECISIONS.md`) await a decision; `integration/` still runs on `toy/` (moves to `ufe` in S6).
 * **Open decisions for the user**: S3 go (and S4–S5 order); U6–U7 go, possibly after an O1–O3 fix round; mesh level(s) of the first real UQ study.
+
+### A.11 S3 spec drafted (2026-12-07, late evening)
+
+* `docs/specs/S3_SPEC.md`: S3a Newton (+ damping, Picard warm-up, continuation in Re), S3b forward sensitivities
+  (ν, Ubar, tilt → state, C_D, C_L, Δp, L_a), S3c linear stability (shift-invert eigenproblem, `critical_reynolds`, IPCS
+  growth-rate cross-check). **Go given for S3a + S3b + S3c**; decisions below accepted as recommended.
+* Pre-spec probe `benchmarks/s3_probe.py` *(measured)*: Jacobian exact (FD 1e-14), Newton 5 iterations / order 2.0 on
+  DFG 2D-1 on levels 0–2, solve ≈ 4× faster than Picard (setup, 2.3 s on level 0, now dominates a steady run);
+  **Re_c ≈ 48.7 / 48.8 / 48.9 on levels 0 / 1 / 2** (Re = Ubar D/ν, this confined geometry; not the unconfined 47
+  quoted in §5 and the theory document), St at onset ≈ 0.267;
+  eigen-solve 3 / 5 / 13 s with BLAS threads pinned (unpinned concurrent processes: 10× scatter).
+* Decisions accepted (spec §10): scope (S3c in or out), config schema bump `ufe.run/2` (all hashes change once),
+  Newton as the steady default, policy for steady states above Re_c (`OK` + `stable = False`).
