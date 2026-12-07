@@ -170,6 +170,17 @@ def normalise(records, header):
                     text = clean_text(text)
                     if text:
                         add(r, i, k="user", who=who, text=text, src=src)
+        elif t == "system" and r.get("subtype") == "local_command":
+            # the local CLI logs some slash commands (/usage, /context, ...) as system records, not as user records
+            text = r.get("content") or ""
+            m = re.search(r"<command-name>(.*?)</command-name>", text, re.S)
+            if m:
+                args = re.search(r"<command-args>(.*?)</command-args>", text, re.S)
+                add(r, 0, k="user", who="command", text=f"{m.group(1).strip()} {(args.group(1).strip() if args else '')}".strip())
+            elif text.lstrip().startswith("<local-command-stdout>"):
+                out = re.sub(r"</?local-command-stdout>", "", text).strip()
+                if out and "\x1b[" not in out:       # keep short plain outputs; drop ANSI terminal renderings
+                    add(r, 0, k="note", title="Command output", text=redact(out)[:500])
         elif t == "attachment":
             a = r.get("attachment") or {}
             if a.get("type") == "queued_command" and a.get("prompt"):
@@ -230,6 +241,10 @@ def stores_from_html(path):
 def cmd_ingest(a):
     path = store_path(a.store_dir, a.thread)
     header, events = load_store(path)
+    if header is None and a.source and a.source.endswith(".html"):   # new store recovered from an HTML: keep its header
+        src_threads = stores_from_html(a.source)
+        h = src_threads.get(a.thread, next(iter(src_threads.values())) if len(src_threads) == 1 else (None, None))[0]
+        header = dict(h, thread=a.thread) if h else None
     header = header or dict(thread=a.thread, label=a.thread, default_user="human", schema=SCHEMA, sessions=[])
     for k, v in (("label", a.label), ("default_user", a.default_user), ("orchestrator", a.orchestrator), ("note", a.note),
                  ("user_label", a.user_label), ("assistant_label", a.assistant_label)):

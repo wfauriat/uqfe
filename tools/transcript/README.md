@@ -18,6 +18,19 @@ python3 tools/transcript/transcript.py stats
   `--source old_transcript.html` recovers it, even after the container that produced it is gone. Resumed sessions (new session id) just add a new
   *segment* to the same thread.
 
+## Cloud vs local CLI logs
+
+Both write the same record family; the tool ignores record types it does not know. Differences handled: the local CLI logs some slash commands
+(`/usage`, `/context`, ...) as `system`/`local_command` records (rendered as *Slash command* turns; their output is kept only when it is plain text,
+ANSI terminal renderings are dropped). Recovering a store from an HTML into an empty store keeps the thread header (label, session ids).
+To append a local session to a transcript produced in the cloud:
+
+```bash
+python3 tools/transcript/transcript.py ingest --thread main --source transcripts/local/transcript.html   # once: recover the store
+python3 tools/transcript/transcript.py ingest --thread main                                              # local session JSONL (auto)
+python3 tools/transcript/transcript.py render --title "..."                                              # local + shared stores
+```
+
 ## What is kept / dropped (sanitising)
 
 Dropped: system reminders and injected context, images (placeholder with size), thinking text. Clipped: long tool output (head + tail), long string
