@@ -4,3 +4,4 @@ __pycache__/
 bench/results_log*.txt
 toy/results/log_*.txt
 transcripts/local/
+integration/runs/
