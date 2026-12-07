@@ -315,7 +315,12 @@ interpolation; same value to 1e-12, 10× cheaper). (3) `leading_eigenpairs` take
 during implementation a Jacobian built from a stored state silently used the solver's *current* viscosity (after a
 continuation the solver is restored to its own ν); the state's own `nu` is now always used (`jacobian_at`, tested).
 (4) Stability-output failures make the run `NO_CONVERGENCE` with the steady QoIs kept in `summary` (one status per run).
-(5) c7 (literature Re_c) not settled, see above.
+(5) c7 (literature Re_c) not settled, see above. (6) Newton stopping reference = residual of the boundary lift
+(a data scale independent of the start, so warm starts are not over-solved) instead of the initial residual of §3.2;
+`maxit` keeps its config default 60 for both methods instead of 25 (divergence is detected separately). (7) Every
+reported eigenpair, not only the leading one, must pass the residual check (fixed after the theory-document review).
+(8) The committed `S3_RESULTS.md` sensitivities / Re = 20 eigenvalues were computed at the Picard state (study-script
+slip, since fixed); it differs from the Newton state by 3e-10, below the quoted digits.
 
 **Consequences for the UQ track.** Steady samples cost ~1 s (level 0) with exact derivatives in ν, Ubar, tilt for
 ~0.3 s more, so gradient-based methods (active subspaces with exact gradients, MAP/Laplace/HMC calibration in the steady

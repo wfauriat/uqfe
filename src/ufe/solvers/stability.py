@@ -58,7 +58,7 @@ def leading_eigenpairs(solver: SteadyNS, state: SteadyResult, n_eig: int = 6, sh
     """The ``n_eig`` eigenvalues of largest real part found near ``shifts``, around the steady state ``state``
     (linearised with its own viscosity ``state.nu``).
 
-    Raises ``SolverFailure(NO_CONVERGENCE)`` if ARPACK fails or the leading pair misses the residual check."""
+    Raises ``SolverFailure(NO_CONVERGENCE)`` if ARPACK fails or a reported pair misses the residual check."""
     F = solver.free
     J = solver.jacobian_at(state)
     Jf, Mf = J[F][:, F].tocsc(), mass_matrix(solver)[F][:, F].tocsc()
@@ -97,8 +97,8 @@ def leading_eigenpairs(solver: SteadyNS, state: SteadyResult, n_eig: int = 6, sh
         if len(keep) == n_eig:
             break
     lam, V, res = lam[keep], V[:, keep], res[keep]
-    if res[0] > RESIDUAL_TOL:
-        raise SolverFailure(Status.NO_CONVERGENCE, f"leading eigenpair residual {res[0]:.1e} > {RESIDUAL_TOL:.0e}")
+    if np.any(res > RESIDUAL_TOL):
+        raise SolverFailure(Status.NO_CONVERGENCE, f"eigenpair residual {res.max():.1e} > {RESIDUAL_TOL:.0e}")
     modes = np.zeros((solver.N, len(keep)), complex)
     modes[F] = V
     nvel = 2 * solver.nd

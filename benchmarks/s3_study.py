@@ -34,11 +34,13 @@ def newton_vs_picard(level):
     S = setup(cfg)
     t_setup = time.time() - t0
     out = dict(level=level, unknowns=S.solver.N, setup=t_setup)
+    res = {}
     for m in ("newton", "picard"):
         t0 = time.time()
-        r = S.solver.solve(method=m)
+        r = res[m] = S.solver.solve(method=m)
         out[m] = dict(iterations=r.iterations, wall=time.time() - t0, residual=r.residual, orders=r.orders[-3:],
                       residuals=r.residuals if m == "newton" else [], qoi=S.qoi(r.forces, r.p))
+    r = res["newton"]                                     # sensitivities and eigenvalues at the Newton state
     t0 = time.time()
     dq, _ = S.qoi_sensitivities(r, ("nu", "Ubar", "tilt"))
     out["sensitivities"] = dict(wall=time.time() - t0, values=dq)
