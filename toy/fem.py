@@ -10,6 +10,11 @@ Global P2 dofs: [0,nv) vertices (== P1 dofs, same numbering), [nv, nv+ne) edge m
 import numpy as np
 import scipy.sparse as sp
 
+try:
+    from numba import njit
+except ImportError:                      # numba is optional: fall back to the sparse-matrix path
+    njit = None
+
 
 def quad7():
     """Radon 7-point rule, degree 5, area-normalised (weights sum to 1)."""
@@ -42,6 +47,33 @@ def tri_geometry(P, tri):
     gL[:, 1] = np.column_stack([c[:, 1] - a[:, 1], a[:, 0] - c[:, 0]]) / area2[:, None]
     gL[:, 2] = np.column_stack([a[:, 1] - b[:, 1], b[:, 0] - a[:, 0]]) / area2[:, None]
     return 0.5 * area2, gL
+
+
+if njit is not None:
+    @njit(cache=True)
+    def _convect_kernel(t2d, area, gL, U, phi, dphi, w, out):
+        """Fused element loop for  int (u.grad u_c) phi_a  : streams ~nodal data + gL only (compute-bound)."""
+        nt, nq = t2d.shape[0], phi.shape[0]
+        ge = np.empty((6, 2))
+        for t in range(nt):
+            ux0 = np.empty(6); uy0 = np.empty(6)
+            for a in range(6):
+                d = t2d[t, a]; ux0[a] = U[d, 0]; uy0[a] = U[d, 1]
+            for q in range(nq):
+                for a in range(6):
+                    ge[a, 0] = dphi[q, a, 0] * gL[t, 0, 0] + dphi[q, a, 1] * gL[t, 1, 0] + dphi[q, a, 2] * gL[t, 2, 0]
+                    ge[a, 1] = dphi[q, a, 0] * gL[t, 0, 1] + dphi[q, a, 1] * gL[t, 1, 1] + dphi[q, a, 2] * gL[t, 2, 1]
+                uq = 0.0; vq = 0.0; dux = 0.0; duy = 0.0; dvx = 0.0; dvy = 0.0
+                for a in range(6):
+                    uq += phi[q, a] * ux0[a]; vq += phi[q, a] * uy0[a]
+                    dux += ge[a, 0] * ux0[a]; duy += ge[a, 1] * ux0[a]
+                    dvx += ge[a, 0] * uy0[a]; dvy += ge[a, 1] * uy0[a]
+                cu = w[q] * area[t] * (uq * dux + vq * duy)
+                cv = w[q] * area[t] * (uq * dvx + vq * dvy)
+                for a in range(6):
+                    d = t2d[t, a]
+                    out[d, 0] += phi[q, a] * cu
+                    out[d, 1] += phi[q, a] * cv
 
 
 class TaylorHood:
@@ -94,6 +126,9 @@ class TaylorHood:
         phi, dphi = p2_basis(Lq)
         A, gL = tri_geometry(self.P, self.tri)
         self.area = A
+        self.gL = np.ascontiguousarray(gL)
+        self.t2d = np.ascontiguousarray(self.t2d, dtype=np.int64)
+        self._phi_ref, self._dphi_ref, self._w_ref = np.ascontiguousarray(phi), np.ascontiguousarray(dphi), w
         nt = self.nt
         G = np.einsum("qai,tid->tqad", dphi, gL)                      # (nt,nq,6,2)
         rows = np.repeat(np.arange(nt * nq), 6)
@@ -126,6 +161,20 @@ class TaylorHood:
         q = self.PhiQ @ U
         gx, gy = self.GxQ @ U, self.GyQ @ U
         return self.PhiQ.T @ (self.Wq[:, None] * (q[:, [0]] * gx + q[:, [1]] * gy))
+
+    def convect_fast(self, U):
+        """Same result as convect() (to round-off) but via a fused numba element loop (~10x less memory traffic)."""
+        if njit is None:
+            return self.convect(U)
+        out = np.zeros((self.nd, 2))
+        _convect_kernel(self.t2d, self.area, self.gL, np.ascontiguousarray(U), self._phi_ref, self._dphi_ref, self._w_ref, out)
+        return out
+
+    def hrz_lumped_mass(self):
+        """HRZ-lumped P2 mass (diagonal, positive) : element diagonal scaled to preserve the element area."""
+        d = np.einsum("q,qa->a", self._w_ref, self._phi_ref ** 2)           # reference diagonal
+        loc = self.area[:, None] * (d / d.sum())[None, :]
+        return np.bincount(self.t2d.ravel(), weights=loc.ravel(), minlength=self.nd)
 
     def vorticity_p1(self, U):
         """Vertex vorticity (lumped L2 projection of dv/dx - du/dy)."""

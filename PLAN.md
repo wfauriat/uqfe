@@ -38,10 +38,15 @@ Details of the toy: [`toy/README.md`](toy/README.md). Figures in `bench/results/
 
 * **The solver works first time at benchmark level.** Steady Re=20 on 2,936 triangles: C_D 5.575 / ref 5.580 *(memory)*, Δp 0.1170 / 0.1175.
   Re=100 on 4,811 triangles: St 0.3005, C_D,max 3.226, C_L,max 1.003 — all inside the DFG bands *(memory)*.
-* **Cost is much lower than first feared.** A full unsteady run (T = 8, ~12–20 shedding periods) takes **77 s (3 k tri)** to
-  **176 s (4.8 k tri)** on one core of the cloud container. Extrapolated to 14 cores at 90 % efficiency *(estimate)*:
-  **~6,000 fine-level runs or ~14,000 coarse-level runs per day.** Parallel efficiency of independent workers measured at
-  90–100 % on 4 cores; the 14-core figure still has to be measured on the target machine (memory bandwidth).
+* **Single-run cost is small.** A full unsteady run (T = 8, ~15 shedding periods) takes 77 s (3 k tri) / 176 s (4.8 k tri) on one core of the
+  cloud container, ~1.5× faster per core on the user's machine (Core Ultra 5 235H: 14 cores = 4P + 8E + 2LP-E, no hyperthreading).
+* **Parallel throughput is memory/cache-limited, not core-limited** *(measured on the user's machine, `bench/par_toy.py`)*:
+  aggregate throughput plateaus at ~7 workers (level 0: ~1,290 steps/s ≈ 6,800 runs/day; level 1: ~700 steps/s ≈ 2,500 runs/day), with no gain from the
+  remaining cores. Profile (`bench/profile_step.py`): a step streams ~38 MB of factors/matrices (3 LU back-solves ≈ 42 % of the time,
+  convective term ≈ 29 %), far beyond the 22 MB L2 / 18 MB L3. Done so far (exact math, level-0 run 77 s → 51 s on the container): fused numba convective kernel,
+  force residual on cylinder rows only. **Parked** (revisit only if it blocks): lumped (HRZ) projection instead of the mass solve
+  (identical QoIs to 4 digits at Re=20/100 level 0, −25 % time), OIFS/semi-Lagrangian to cut the number of LU solves, ensemble-batched multi-RHS solves, MKL PARDISO.
+  Planning figure until then: **~2,500–7,000 unsteady runs/day** on the workstation, 6–7 workers.
 * **Cost anatomy** (`bench/results/fig1_cost_anatomy.png`): factorise once (0.24 s at 40 k scalar P2 dofs), then every step is
   back-substitution; direct back-solve beats AMG ~15× for the 2D pressure Poisson; LU memory (not time) is what limits
   mesh size per worker at 14 workers (≈ 1.1 GB each): COLAMD ordering is 2–8× faster to factor, MMD ordering halves the memory.
@@ -156,8 +161,8 @@ Reference values quoted here are from memory of Schäfer & Turek (1996): **check
 
 ## 9. Parallelism, storage, deployment
 
-* **Workstation**: one sample = one process (`spawn`), BLAS/OpenMP threads pinned to 1, SuperLU is serial. 14 workers × ≈ 0.1–0.2 GB at fine level.
-  To be measured on the target machine: scaling at 14 workers, memory-bandwidth effects, thermal throttling. The script is ready: `bench/microbench.py`.
+* **Workstation**: one sample = one process (`spawn`), BLAS/OpenMP threads pinned to 1, SuperLU is serial; ≈ 0.1–0.2 GB per worker at fine level.
+  Measured: throughput saturates at ~7 workers (§2) — use 6–7 workers and leave the rest for the OS.
 * **Ensemble runner**: manifest of configs (JSONL) → idempotent results keyed by config hash → resumable; failures recorded, not dropped.
 * **Storage**: per-sample compressed `npz`/HDF5-or-zarr; reduced outputs always, full fields for a subset; fixed output grid + solver-mesh fields for reference runs.
 * **Cluster (paused)**: because of the manifest/hash design, a Slurm array job is "chunk the manifest"; executor interface (local pool | Slurm) kept abstract. Open points for later: scheduler, shared filesystem, environment packaging.

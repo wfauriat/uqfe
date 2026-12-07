@@ -13,7 +13,8 @@ import scipy.sparse.linalg as spla
 
 
 class IPCS:
-    def __init__(self, fe, nu, dt, Ubar, ramp=0.5, D=0.1):
+    def __init__(self, fe, nu, dt, Ubar, ramp=0.5, D=0.1, lumped_projection=False):
+        self.lumped = lumped_projection
         self.fe, self.nu, self.dt, self.Ubar, self.ramp, self.D = fe, nu, dt, Ubar, ramp, D
         H = fe.geom["H"]
         y = fe.xy[fe.inflow_dofs, 1]
@@ -23,7 +24,15 @@ class IPCS:
         self.Rhs = (fe.M2 / dt - 0.5 * nu * fe.K2).tocsr()
         self.A_fb = A[F][:, B].tocsr()
         self.lu_A = spla.splu(A[F][:, F].tocsc(), permc_spec="COLAMD")
-        self.lu_M = spla.splu(fe.M2[F][:, F].tocsc(), permc_spec="COLAMD")
+        if lumped_projection:
+            self.mL = fe.hrz_lumped_mass()[F]
+        else:
+            self.lu_M = spla.splu(fe.M2[F][:, F].tocsc(), permc_spec="COLAMD")
+        # transposed pressure operators in CSR (fast mat-vec) and cylinder-row-only force operators
+        self.DxT, self.DyT = fe.Dx.T.tocsr(), fe.Dy.T.tocsr()
+        cd_ = fe.cyl_dofs
+        self.Mc, self.Kc = fe.M2[cd_].tocsr(), fe.K2[cd_].tocsr()
+        self.DxTc, self.DyTc = self.DxT[cd_], self.DyT[cd_]
         pf = fe.p_free
         self.lu_P = spla.splu(fe.Kp[pf][:, pf].tocsc(), permc_spec="COLAMD")
         nd, nv = fe.nd, fe.nv
@@ -31,7 +40,7 @@ class IPCS:
         self.N_prev = None
         self.t = 0.0
         self.pp = fe.locate([(0.15, 0.2), (0.25, 0.2)])                 # DFG pressure probes
-        self.N_cur = fe.convect(self.U)
+        self.N_cur = fe.convect_fast(self.U)
 
     def bc_values(self, t):
         s = 0.5 * (1 - np.cos(np.pi * min(t / self.ramp, 1.0))) if self.ramp > 0 else 1.0
@@ -46,8 +55,8 @@ class IPCS:
         U, p = self.U, self.p
         Nab = self.N_cur if self.N_prev is None else 1.5 * self.N_cur - 0.5 * self.N_prev
         rhs = self.Rhs @ U - Nab
-        rhs[:, 0] += fe.Dx.T @ p
-        rhs[:, 1] += fe.Dy.T @ p
+        rhs[:, 0] += self.DxT @ p
+        rhs[:, 1] += self.DyT @ p
         ub = self.bc_values(self.t + dt)
         Us = np.empty_like(U)
         Us[B] = ub
@@ -57,14 +66,14 @@ class IPCS:
         phi[fe.p_free] = self.lu_P.solve(-div[fe.p_free] / dt)
         Un = Us.copy()
         g = np.column_stack([fe.Gx @ phi, fe.Gy @ phi])
-        Un[F] += self.lu_M.solve(-dt * g[F])
+        Un[F] += (-dt * g[F] / self.mL[:, None]) if self.lumped else self.lu_M.solve(-dt * g[F])
         pn = p + phi
         # force on the cylinder, variational form (reaction at cylinder dofs)
-        Nn = fe.convect(Un)
-        res = fe.M2 @ (Un - U) / dt + Nn + nu * (fe.K2 @ Un)
-        res[:, 0] -= fe.Dx.T @ pn
-        res[:, 1] -= fe.Dy.T @ pn
-        Fc = -res[fe.cyl_dofs].sum(axis=0)
+        Nn = fe.convect_fast(Un)
+        res = self.Mc @ (Un - U) / dt + Nn[fe.cyl_dofs] + nu * (self.Kc @ Un)      # cylinder rows only
+        res[:, 0] -= self.DxTc @ pn
+        res[:, 1] -= self.DyTc @ pn
+        Fc = -res.sum(axis=0)
         self.N_prev, self.N_cur = self.N_cur, Nn
         self.U, self.p = Un, pn
         self.t += dt
