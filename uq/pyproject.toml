@@ -19,6 +19,7 @@ include = ["uqkit*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+markers = ["slow: slower statistical tests"]
 
 [tool.ruff]
 line-length = 100
