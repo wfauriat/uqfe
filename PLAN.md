@@ -340,3 +340,25 @@ Safeguards: disjoint directories, spec §9 working agreement, per-WP short repor
 * **M1 gate**: U side done (A.1); S side (S1–S2) now done → **M1 can be closed** after the user's review.
 * Open decisions (A.5 updated): S3–S5 go (Newton, template mesh + morphing, invariant outputs) and/or U6–U7; which mesh level the first real
   UQ study uses (level 0 vs level 1, or both as a fidelity axis); rotational IPCS only if pressure outputs require it.
+
+### A.10 Hand-over for the next session (S3), 2026-12-07 late evening — supersedes the reading list of A.5 and the setup line of A.6
+
+* **State**: `uqfe` at the commit that adds this section; working tree clean. M1 can be closed once the user has reviewed S1–S2 (not yet stated).
+  The theory companion (`docs/theory/theory.tex/.pdf`, 24 pp) was updated for S1–S2 by a subagent and reviewed by the orchestrator
+  (builds clean; 13 new code-consistency checks against `src/ufe` pass); rotational IPCS / BDF2 / OIFS are tagged "Planned: on demand".
+* **Accuracy of the mesh levels** (relative to level 2; `docs/verification/DFG_RESULTS.md`): level 0 ≈ 0.03–0.15 % on C_D and Δp, ≈ 0.9 % on St,
+  ≈ 2 % on lift; level 1 ≈ 2× the cost of level 0; level 2 inside all DFG intervals. Δp-type point values carry mesh noise of a few 1e-3 on levels 0–1.
+* **Setup on the workstation**: `unset PYTHONPATH; uv sync` (installs `ufe` and `uqkit` editable + pytest/ruff); `.venv/bin/python -m pytest` (fast,
+  ~25 s), `-m slow` (DFG, ~8 min), `.venv/bin/python -m pytest uq/tests`; the machine saturates around 7 solver workers. The session ran as a local
+  CLI session (no cloud orchestrator); the local transcript is appended with `tools/transcript/transcript.py ingest --thread main` + `render`
+  (git-ignored, see `tools/transcript/README.md`).
+* **Reading order for a fresh session**: A.9–A.10 → `docs/specs/S1_S2_SPEC.md` (§7 outcome) → `README.md` → `docs/verification/S2_VERIFICATION.md`
+  and `DFG_RESULTS.md` → `src/ufe/solvers/steady.py` and `src/ufe/cases/cylinder_channel.py` → theory doc §4.6–4.7 → §10 (S3 row) above.
+* **S3 starting points** (spec to be written first, per §10): `SteadyNS` already assembles the Oseen blocks `nu K + C(w)`, `-Dᵀ`, `-D` with
+  Dirichlet elimination and natural (do-nothing) outflow; Picard needs ~24 iterations on DFG 2D-1. Newton adds the reaction block `(u · grad) w`
+  (Jacobian of the convective term), needs a sensible start (Stokes / Picard steps / continuation in Re), and must show quadratic convergence and
+  reproduce DFG 2D-1 (`tests/test_dfg.py` gives the target values). Optional S3 extension: the linear-stability eigenproblem around the steady
+  state (critical Re of the Hopf bifurcation ≈ 47, literature value to verify) as a low-fidelity model. Keep failures as `Status.NO_CONVERGENCE`.
+* **Small known gaps** (not blocking): the inverse isoparametric map (`ufe.qoi._inverse_map`) does not report non-convergence; uqkit open items
+  O1–O3 (`uq/docs/DECISIONS.md`) await a decision; `integration/` still runs on `toy/` (moves to `ufe` in S6).
+* **Open decisions for the user**: S3 go (and S4–S5 order); U6–U7 go, possibly after an O1–O3 fix round; mesh level(s) of the first real UQ study.
