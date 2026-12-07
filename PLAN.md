@@ -304,3 +304,12 @@ Safeguards: disjoint directories, spec §9 working agreement, per-WP short repor
 * The repository is **public**: the main (human) transcript is deliberately not committed (`transcripts/local/`, git-ignored; the HTML embeds its own data so it can be re-ingested with `--source old.html`); only the worker thread is exported to `transcripts/shared/`.
 * On the user's machine: `unset PYTHONPATH` (the spack view leaks a broken numpy), use the repo `.venv`, `uv pip install -e "uq[test]"`; the machine saturates around 7 independent solver workers (memory-bound).
 * The environment's stop hook asks for commit + push at each stop; the user asked to hold pushes of this addendum until the unsteady analysis lands.
+
+### A.7 Update (later on 2026-12-07): Stage C part 1 and the theory document
+
+* **Stage C part 1 (U4 sensitivity, U5 calibration) is done and pushed** by the UQ worker session. The go was typed by the *user* directly in the worker session (14:30 UTC: "Go for Stage C, start with U4–U5 and pause then"); the transcript tool labels that turn **Human** (`origin.kind = human`) and the worker's other turns **Orchestrator**, as designed.
+* **Independent verification by the orchestrator:** full `uq` suite passes, ruff clean; Sobol on Ishigami (N = 4096, own run) gives ST = [0.558, 0.443, 0.244] against the analytic [0.558, 0.442, 0.244] and S1 within Monte-Carlo error; calibration on an independently built linear-Gaussian problem (own matrix, closed-form posterior computed outside the library): tempered SMC posterior mean within 0.016 and Laplace within 0.007 of the closed form (posterior sd ≈ 0.20).
+* **Decisions D19 (sensitivity) and D20 (calibration) are accepted by the orchestrator**; no contract change requested. Known gaps (from the worker): no correlated inputs, diagonal surrogate-variance inflation, no NUTS, HSIC O(n²), `pce_sobol` without CIs or second order, discrete calibration parameters unsupported.
+* **Still paused (awaiting the user's go):** U6 robust optimisation, U7 multi-fidelity. **Solver track S1–S4: not started.**
+* **Theory document:** `docs/theory/theory.tex` and `theory.pdf` (22 pages) were produced by a separate session from `docs/specs/THEORY_DOC_SPEC.md`; it has **not** been reviewed by the orchestrator (the spec targeted ≤ 20 pages; the UQ-side mathematics is provisional by design).
+* A.5 (open decisions) therefore reads: Stage C part 2 (U6–U7) go; solver-track go (S1–S2, then S3–S5); parameter priorities and geometry freedom for the first real study.
