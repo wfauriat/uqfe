@@ -60,13 +60,19 @@ def clean_text(s):
     return redact(s).strip()
 
 
-def clean_obj(o):
+# fields carrying what one session says to another: kept in full (redacted only), never clipped
+FULL_FIELDS = {"prompt", "message", "append_system_prompt"}
+FULL_TOOLS = ("mcp__claude-code-remote__create_session", "mcp__claude-code-remote__send_message", "Agent", "SendMessage")
+
+
+def clean_obj(o, full_keys=()):
     if isinstance(o, str):
-        return redact(clip(o, MAX_INPUT_FIELD))
+        return redact(o)
     if isinstance(o, list):
         return [clean_obj(x) for x in o]
     if isinstance(o, dict):
-        return {k: clean_obj(v) for k, v in o.items()}
+        return {k: (redact(v) if k in full_keys and isinstance(v, str) else
+                    redact(clip(v, MAX_INPUT_FIELD)) if isinstance(v, str) else clean_obj(v)) for k, v in o.items()}
     return o
 
 
@@ -90,6 +96,22 @@ def flat_result(content):
     return "\n".join(parts), imgs, nbytes
 
 
+def provenance(r, att=None):
+    """Evidence of who produced a user record (kept in the store so labelling can be audited / re-derived)."""
+    o = (att or {}).get("origin") if att else r.get("origin")
+    src = {"origin_kind": (o or {}).get("kind"), "turn_origin": r.get("turnOrigin"), "client": r.get("clientPlatform")}
+    return {k: v for k, v in src.items() if v}
+
+
+def classify(src, default):
+    """human if there is human evidence; non-human evidence -> orchestrator (in orchestrated threads); else the thread default."""
+    if src.get("origin_kind") == "human" or src.get("turn_origin") == "human":
+        return "human"
+    if src:
+        return "orchestrator" if default == "orchestrator" else "other"
+    return default
+
+
 def normalise(records, header):
     """Session records -> list of normalised events (ids are stable, so merging is idempotent)."""
     removed = {r.get("commandUuid"): r.get("timestamp") for r in records
@@ -111,7 +133,8 @@ def normalise(records, header):
                 if bt == "text" and b.get("text", "").strip():
                     add(r, i, k="text", text=clean_text(b["text"]))
                 elif bt == "tool_use":
-                    add(r, i, k="call", tid=b.get("id"), name=b.get("name"), input=clean_obj(b.get("input") or {}))
+                    add(r, i, k="call", tid=b.get("id"), name=b.get("name"),
+                        input=clean_obj(b.get("input") or {}, FULL_FIELDS if b.get("name") in FULL_TOOLS else ()))
                 elif bt == "thinking" and r.get("thinkingDurationMs"):
                     add(r, i, k="thinking", ms=r["thinkingDurationMs"])
         elif t == "user":
@@ -140,19 +163,20 @@ def normalise(records, header):
                         out = re.sub(r"</?local-command-stdout>", "", text).strip()
                         add(r, i, k="note", title="Command output", text=redact(out)[:500])
                         continue
-                    who = default_user
+                    src = provenance(r)
+                    who = classify(src, default_user)
                     if re.search(r"cross[-_ ]session|sent by (another|the parent) session", text[:300], re.I):
                         who = "orchestrator"
                     text = clean_text(text)
                     if text:
-                        add(r, i, k="user", who=who, text=text)
+                        add(r, i, k="user", who=who, text=text, src=src)
         elif t == "attachment":
             a = r.get("attachment") or {}
             if a.get("type") == "queued_command" and a.get("prompt"):
-                kind = ((a.get("origin") or {}).get("kind")) or ""
-                who = "human" if kind == "human" else default_user
-                ev.append(dict(id=f"{r.get('uuid')}:q", sid=r.get("sessionId"), ts=r.get("timestamp"), k="user", who=who,
-                               text=clean_text(a["prompt"]), mid_turn=True, delivered=removed.get(a.get("source_uuid"))))
+                src = provenance(r, a)
+                ev.append(dict(id=f"{r.get('uuid')}:q", sid=r.get("sessionId"), ts=r.get("timestamp"), k="user",
+                               who=classify(src, default_user), src=src, text=clean_text(a["prompt"]), mid_turn=True,
+                               delivered=removed.get(a.get("source_uuid"))))
     return ev
 
 
@@ -219,7 +243,7 @@ def cmd_ingest(a):
         for th, (h, evs) in src.items():
             if th == a.thread or len(src) == 1:
                 for e in evs:
-                    if e["id"] not in byid:
+                    if e["id"] not in byid or a.refresh:
                         seq += 1; e["n"] = seq; byid[e["id"]] = e; added += 1
         origin = a.source
     else:
@@ -228,6 +252,8 @@ def cmd_ingest(a):
         for e in normalise(records, header):
             if e["id"] not in byid:
                 seq += 1; e["n"] = seq; byid[e["id"]] = e; added += 1
+            elif a.refresh:
+                e["n"] = byid[e["id"]].get("n", 0); byid[e["id"]] = e
         sid = next((r.get("sessionId") for r in records if r.get("sessionId")), None)
         if sid and sid not in header["sessions"]:
             header["sessions"].append(sid)
@@ -389,7 +415,7 @@ def render_thread(th, header, events):
     ul = header.get("user_label")
     al = header.get("assistant_label") or "Assistant"
     labels = {"human": ul or "Human", "orchestrator": ul or "Orchestrator (Claude session)" if header.get("default_user") == "orchestrator" else "Orchestrator (Claude session)",
-              "command": "Slash command"}
+              "command": "Slash command", "other": "Other source"}
     if header.get("default_user") == "orchestrator" and not ul:
         labels["human"] = "Human"
     results = {e["tid"]: e for e in events if e["k"] == "result"}
@@ -407,6 +433,8 @@ def render_thread(th, header, events):
             extra = ""
             if e.get("mid_turn"):
                 extra = f' <span class="chip">sent while the assistant was working' + (f' · delivered {fmt_time(e["delivered"])}' if e.get("delivered") else "") + "</span>"
+            if who != "human" and (e.get("src") or {}).get("client"):
+                extra += f' <span class="chip">via {html.escape(e["src"]["client"])}</span>'
             out.append(f'<article class="turn user who-{who}" id="{th}-t{n_turn}"><header><span class="who">{html.escape(labels.get(who, who))}</span>'
                        f'{extra}<span class="t">{fmt_time(e["ts"])}</span></header><div class="md">{md(e["text"])}</div></article>')
             i += 1
@@ -555,6 +583,7 @@ def main(argv=None):
         p.add_argument("--label"); p.add_argument("--note"); p.add_argument("--user-label"); p.add_argument("--assistant-label")
         p.add_argument("--default-user", choices=["human", "orchestrator"])
         p.add_argument("--orchestrator", help="session id of the orchestrating session (child threads)")
+        p.add_argument("--refresh", action="store_true", help="re-normalise events that are already in the store (after a tool fix)")
         if name == "sync":
             p.add_argument("--also", action="append", default=[], help="extra store dirs to include when rendering")
             p.add_argument("--out", default=os.path.join("transcripts", "local", "transcript.html")); p.add_argument("--title", default="Session transcript")
