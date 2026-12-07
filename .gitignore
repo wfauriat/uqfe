@@ -5,3 +5,15 @@ bench/results_log*.txt
 toy/results/log_*.txt
 transcripts/local/
 integration/runs/
+# LaTeX build artefacts (docs/theory/theory.pdf is committed on purpose)
+*.aux
+*.fdb_latexmk
+*.fls
+*.toc
+*.out
+*.synctex.gz
+*.bbl
+*.blg
+docs/theory/theory.log
+# local environments
+.venv/

@@ -1,0 +1,13 @@
+[quad7] max error on degree-5 monomials: 6.94e-18
+[quad7] max error on degree-6 monomials: 1.64e-04
+[p2_basis] max |phi_a(node_b) - delta_ab| = 0.0e+00
+[tilt=+0.0] mean(profile)/mean(parabola) = 1.000000000000
+[tilt=+0.3] mean(profile)/mean(parabola) = 1.000000000000
+[tilt=-0.3] mean(profile)/mean(parabola) = 1.000000000000
+[level0] 2936 triangles, nv=1566 P1 dofs, nd=6068 P2 dofs, ne=4502 edges, min angle 34.2 deg
+[level0] velocity Dirichlet dofs 375, cylinder dofs 152, pressure Dirichlet (outflow) vertices 10
+[G vs -D^T] max|G_x + D_x^T| on interior velocity rows 8.7e-18; on boundary rows 1.8e-02
+[mass] 1^T M 1 = 0.8941551, sum(lumped P1 mass) = 0.8941551, area of exact domain = 0.8941460
+[K] max |K 1| (constants in the kernel) = 3.5e-15
+[ipcs, Re=100 level 0, t=0.30] max|p| on outflow vertices = 0.0e+00; weighted ||D u|| = 3.91e-05 vs ||grad u|| = 15.82
+[ipcs] max |u_x| on outflow midpoints (velocity is free there) = 1.10
