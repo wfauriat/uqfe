@@ -73,6 +73,40 @@ def _strouhal(t, cl, Ubar):
     return float(D / (Ubar * np.diff(tz).mean()))
 
 
+K_CYCLE, H_CYCLE = 16, 4          # phase-locked cycle: K phases per period, Fourier fit with H harmonics
+
+
+def _crossings(t, cl):
+    """Times of upward zero crossings of the (mean-removed) lift: the phase-0 convention of the shedding cycle."""
+    c = cl - cl.mean()
+    i = np.where((c[:-1] < 0) & (c[1:] >= 0))[0]
+    return t[i] - c[i] * (t[i + 1] - t[i]) / (c[i + 1] - c[i])
+
+
+def _phase_basis(ph):
+    cols = [np.ones_like(ph)]
+    for h in range(1, H_CYCLE + 1):
+        cols += [np.cos(2 * np.pi * h * ph), np.sin(2 * np.pi * h * ph)]
+    return np.column_stack(cols)
+
+
+def _cycle(t_fine, cl, snap_t, snap_u, snap_om, nv):
+    """Phase-locked limit cycle (K, nv, 3 = u, v, omega): snapshots are mapped to the local phase between lift crossings and fitted
+    with H harmonics (least squares); returns (cycle, mean period) or None if fewer than 3 crossings."""
+    tz = _crossings(t_fine, cl)
+    if len(tz) < 3:
+        return None
+    snap_t = np.asarray(snap_t)
+    k = np.searchsorted(tz, snap_t, side="right") - 1
+    ok = (k >= 0) & (k < len(tz) - 1)
+    phi = (snap_t[ok] - tz[k[ok]]) / (tz[k[ok] + 1] - tz[k[ok]])
+    S = np.concatenate([np.asarray(snap_u)[ok], np.asarray(snap_om)[ok][:, :, None]], axis=2).reshape(int(ok.sum()), -1).astype(float)
+    Bm = _phase_basis(phi)
+    C = np.linalg.solve(Bm.T @ Bm, Bm.T @ S)
+    cyc = _phase_basis(np.arange(K_CYCLE) / K_CYCLE) @ C
+    return cyc.reshape(K_CYCLE, nv, 3), float(np.diff(tz).mean())
+
+
 class CylinderModel:
     """``uqkit`` Model: theta = (Ubar, nu, tilt) -> scalars + fields on the fixed template mesh."""
 
@@ -89,9 +123,10 @@ class CylinderModel:
             self.scalar_names = ["cd", "cl", "dp", "Lr"]
             self.field_specs = {"vel": mk("vel", 2), "p": mk("p", 1), "omega": mk("omega", 1)}
         else:
-            self.scalar_names = ["St", "cd_mean", "cd_amp", "cl_amp", "cl_rms", "dp_mean", "cl_growth"]
+            self.scalar_names = ["St", "cd_mean", "cd_amp", "cl_amp", "cl_rms", "dp_mean", "cl_growth", "period"]
             self.field_specs = {"vel_mean": mk("vel_mean", 2), "vel_rms": mk("vel_rms", 2), "om_mean": mk("om_mean", 1),
-                                "vel_inst": mk("vel_inst", 2), "om_inst": mk("om_inst", 1)}
+                                "vel_inst": mk("vel_inst", 2), "om_inst": mk("om_inst", 1),
+                                "cycle": FieldSpec("cycle", fe.nv, fe.m1, mid, n_comp=3, coords=fe.P, t=np.arange(K_CYCLE) / K_CYCLE)}
         self.fidelity = int(level != "level0")
         self.cost_estimate = 25.0 if regime == "steady" else 70.0
 
@@ -142,6 +177,7 @@ class CylinderModel:
         t0, t1 = self.cfg["window"]; every = self.cfg["every"]; nv = fe.nv
         ts, cds, cls, dps = [], [], [], []
         S1 = np.zeros((nv, 2)); S2 = np.zeros((nv, 2)); O1 = np.zeros(nv); nsamp = 0
+        snap_t, snap_u, snap_om = [], [], []
         for n in range(nsteps):
             cd, cl, dp = s.step()
             if n % 100 == 99:
@@ -149,7 +185,8 @@ class CylinderModel:
             if s.t >= t0:
                 ts.append(s.t); cds.append(cd); cls.append(cl); dps.append(dp)
                 if n % every == 0:
-                    U = s.U[:nv]; S1 += U; S2 += U * U; O1 += fe.vorticity_p1(s.U); nsamp += 1
+                    U = s.U[:nv]; om = fe.vorticity_p1(s.U); S1 += U; S2 += U * U; O1 += om; nsamp += 1
+                    snap_t.append(s.t); snap_u.append(U.astype(np.float32)); snap_om.append(om.astype(np.float32))
         ts, cds, cls, dps = map(np.asarray, (ts, cds, cls, dps))
         mean = S1 / nsamp
         rms = np.sqrt(np.maximum(S2 / nsamp - mean ** 2, 0.0))
@@ -159,8 +196,30 @@ class CylinderModel:
         if cl_amp < 0.05:
             return Result.failed(Status.NO_CONVERGENCE, f"no shedding developed (cl_amp={cl_amp:.3g})")
         St = _strouhal(ts, cls, Ubar)
+        cyc = _cycle(ts, cls, snap_t, snap_u, snap_om, nv)
+        if cyc is None:
+            return Result.failed(Status.NO_CONVERGENCE, "fewer than 3 lift crossings in the window")
+        cycle, period = cyc
         sc = dict(St=St, cd_mean=float(cds.mean()), cd_amp=float(amp(cds[q:])), cl_amp=float(cl_amp),
                   cl_rms=float(np.sqrt(np.mean((cls - cls.mean()) ** 2))), dp_mean=float(dps.mean()),
-                  cl_growth=float(amp(cls[-q:]) / max(amp(cls[:q]), 1e-12)))
+                  cl_growth=float(amp(cls[-q:]) / max(amp(cls[:q]), 1e-12)), period=period)
         return Result(scalars=sc, fields={"vel_mean": mean, "vel_rms": rms, "om_mean": (O1 / nsamp)[:, None],
-                                          "vel_inst": s.U[:nv].copy(), "om_inst": fe.vorticity_p1(s.U)[:, None]})
+                                          "vel_inst": s.U[:nv].copy(), "om_inst": fe.vorticity_p1(s.U)[:, None], "cycle": cycle})
+
+    def trajectory(self, theta, stride=20):
+        """True time evolution at one theta (unsteady regime): snapshots over the averaging window + lift history + crossing times."""
+        assert self.regime == "unsteady"
+        Ubar, nu, tilt = (float(x) for x in theta)
+        fe = _fe(self.level); nv = fe.nv
+        s = IPCS(fe, nu, self.dt, Ubar, ramp=0.3, D=D); s.inflow_u = _inflow(fe, Ubar, tilt)
+        t0, _ = self.cfg["window"]
+        tt, cl_h, st, su, so = [], [], [], [], []
+        for n in range(int(round(self.T / self.dt))):
+            cd, cl, dp = s.step()
+            if s.t >= t0:
+                tt.append(s.t); cl_h.append(cl)
+                if n % stride == 0:
+                    st.append(s.t); su.append(s.U[:nv].astype(np.float32)); so.append(fe.vorticity_p1(s.U).astype(np.float32))
+        tt, cl_h = np.asarray(tt), np.asarray(cl_h)
+        return dict(t=np.asarray(st), U=np.asarray(su), om=np.asarray(so), t_cl=tt, cl=cl_h, tz=_crossings(tt, cl_h),
+                    St=_strouhal(tt, cl_h, Ubar), Re=Ubar * D / nu)

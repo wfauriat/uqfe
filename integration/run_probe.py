@@ -19,7 +19,7 @@ from uqkit.exec import LocalPoolExecutor, Study  # noqa: E402
 CAMPAIGNS = {
     "steady": dict(regime="steady"),
     "unsteady": dict(regime="unsteady"),
-    "stress": dict(regime="unsteady", dt=7.0e-4, T=6.0),
+    "stress": dict(regime="unsteady", dt=7.0e-4, T=10.0),
 }
 
 
