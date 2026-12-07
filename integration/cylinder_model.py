@@ -223,3 +223,9 @@ class CylinderModel:
         tt, cl_h = np.asarray(tt), np.asarray(cl_h)
         return dict(t=np.asarray(st), U=np.asarray(su), om=np.asarray(so), t_cl=tt, cl=cl_h, tz=_crossings(tt, cl_h),
                     St=_strouhal(tt, cl_h, Ubar), Re=Ubar * D / nu)
+
+
+@functools.lru_cache(maxsize=4)
+def _model_cache(regime, level="level0"):
+    """Per-process cached CylinderModel (handy for pools that map a plain function over thetas)."""
+    return CylinderModel(regime, level)
