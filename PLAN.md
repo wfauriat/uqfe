@@ -252,3 +252,51 @@ What exists in this environment *(capabilities visible, not yet exercised)*:
 Recommended: **B or A for Track U as a whole, with C used *inside* that session for the parallel WPs (U1/U2/U3 after U0)**; I stay the integrator
 (contract owner, reviewer, owner of `pyproject.toml`/`uv.lock`, merges to `uqfe`). Track S stays in this session (it needs the context we built).
 Safeguards: disjoint directories, spec §9 working agreement, per-WP short reports, contract tests, nothing merged without passing the suite.
+
+---
+
+## Addendum A — state of plan execution (2026-12-07, written for hand-over; M0–M6 above are unchanged)
+
+**Phasing actually followed (differs slightly from §10):** the UQ library track ran ahead (U0–U3 + an inserted U3.1 GP-hardening step), and an *integration probe*
+(an early, throw-away S5/S6 slice) was run **before** S1–S2 and before Stage C. The solver track (S1–S4) has not been started: the solver code is frozen as agreed.
+
+### A.1 Where each milestone stands
+
+| Milestone | Status |
+|---|---|
+| M0 | done |
+| M1 (U0–U3 + S1–S2) | U side **done and independently verified** (156 tests, ruff clean; PCE-Sobol on Ishigami = analytic values; weighted POD = independent weighted SVD; GP calibration fixed in U3.1; decisions D1–D18 signed off, see `uq/docs/DECISIONS.md`, review in `docs/REVIEW_GATE_B.md`). S1–S2 (package, curved boundary, verification ladder) **not started** → M1 not closed |
+| M2 (U4 + S3–S5) | not started; the probe adapter already contains a prototype of the S5 outputs (St and force statistics, time-mean/RMS fields, phase-locked limit cycle) |
+| M3 (S6 + first end-to-end study) | **prototyped early** on the steady regime through the probe (adapter `integration/cylinder_model.py`, throw-away) |
+| M4–M6 | not started |
+
+### A.2 What exists (all on branch `uqfe`)
+
+* `toy/` solver (P2/P1 Taylor–Hood, IPCS, DistMesh-style mesher; DFG benchmark within published bands at two mesh levels), `bench/` (cost/parallelism measurements), `tools/transcript/` (session transcript tool).
+* `uq/` solver-independent UQ library `uqkit` (core, exec, design, reduce, surrogate, validation, testing) built by a worker session; spec in `docs/specs/UQ_WRAPPER_SPEC.md`.
+* `integration/`: `cylinder_model.py` (the toy solver as a `uqkit.Model`; parameters Ubar, nu, tilt; fixed template mesh), `run_probe.py` (resumable campaigns), `analyze_probe.py`, `make_steady_sweep_gif.py`, `make_cycle_gif.py`, `results/`. Campaign data in `integration/runs/` is git-ignored (regenerate with `run_probe.py`, or ask for a packaged copy).
+* Probe regimes: steady (Re ≈ 7–40; Ubar 0.10–0.30, nu 0.75–1.5e-3, tilt ±0.3; dt 2.2e-3), unsteady (Re ≈ 68–139; Ubar 0.75–1.25, nu 0.9–1.1e-3; dt 3e-4, T = 10, averaging window [6, 10]; outputs: phase-invariant QoIs and fields, instantaneous fields at t = 10, and a K = 16 phase-locked cycle with phase 0 at the upward lift zero-crossing), and a stress campaign (dt 7e-4) for real CFL failures.
+
+### A.3 Results so far
+
+* **Steady regime (128/128 runs OK):** out-of-sample Q² ≥ 0.99997 for C_D, C_L, Δp; field Q² ≥ 0.99995 with 6 weighted-POD modes + GP; on 26 fresh solver runs along a Re sweep (13–37) the surrogate matches the solver to ≤ 0.21 % (velocity) / ≤ 0.32 % (vorticity) in the weighted norm (animation `integration/results/p7_steady_sweep_verification.gif`).
+* **Findings:** (i) the recirculation length Lr is mesh-noisy (≈ 1e-3 from line interpolation on a P1 mesh): Q² 0.998 but 90 %-interval coverage only 0.72, learned noise does not fix it → needs a smoother QoI definition or an inflated/calibrated error model; (ii) the data contract (`FieldSpec` with template-mesh weights, `Result`/`Status`, resumable `Study`, spawn pools) worked on real solver data with **no change** beyond `Param.nominal`; (iii) two of my own configuration bugs were caught and fixed (too-tight steady convergence tolerance giving false `NO_CONVERGENCE`; stress campaign with T before the averaging window); (iv) old vs new GP are equivalent on the steady data (U3.1 did not regress anything).
+* **Unsteady regime / phase-pathology test and the cycle verification animation:** pending at the time of this addendum (to be appended below as A.4 when analysed).
+
+### A.4 Unsteady results
+
+*(to be appended)*
+
+### A.5 Open decisions and how to resume
+
+1. **Stage C go** (U4 sensitivity → U5 calibration → U6 robust optimisation → U7 multi-fidelity) for the idle UQ worker session; suggested order U4, U5 first.
+2. **Solver-track go** (S1–S2: package, curved P2 boundary, verification ladder; then S3 Newton, S4 template mesh + morphing, S5 invariant outputs). Geometry parameters are impossible before S4.
+3. Parameter priorities and geometry freedom for the first real study (see §12).
+4. A fresh session should read, in this order: this addendum, `docs/REVIEW_GATE_B.md`, `uq/docs/DECISIONS.md`, `docs/INTEGRATION_PROBE.md` (once written), then §3 (lock-in matrix) and §10 above.
+
+### A.6 Working-mode notes
+
+* Sessions: orchestrator = main session (`session_012n3TizQFZE7CkGmfX6yzfv`); UQ worker session `session_012n3Tj1LqTzQUNsxArz9inP` (idle, awaiting Stage C; may have been reclaimed — a new worker can be spawned from the spec and `uq/docs/DECISIONS.md`).
+* The repository is **public**: the main (human) transcript is deliberately not committed (`transcripts/local/`, git-ignored; the HTML embeds its own data so it can be re-ingested with `--source old.html`); only the worker thread is exported to `transcripts/shared/`.
+* On the user's machine: `unset PYTHONPATH` (the spack view leaks a broken numpy), use the repo `.venv`, `uv pip install -e "uq[test]"`; the machine saturates around 7 independent solver workers (memory-bound).
+* The environment's stop hook asks for commit + push at each stop; the user asked to hold pushes of this addendum until the unsteady analysis lands.
