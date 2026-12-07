@@ -1,6 +1,6 @@
-# PLAN.md — Owned FE flow solver wrapped in UQ (draft v0.1, to iterate on)
+# PLAN.md — Owned FE flow solver wrapped in UQ (draft v0.2, to iterate on)
 
-Status: **draft for discussion.** Everything marked *(measured)* comes from code in `bench/` or `toy/`;
+Status: **draft for discussion.** v0.2 = v0.1 + decisions of review 1 (§1b), lock-in matrix (§3), two work tracks (§10), orchestration options (§13). **No further work starts without an explicit go.** Everything marked *(measured)* comes from code in `bench/` or `toy/`;
 everything marked *(estimate)* has not been measured; reference values marked *(memory)* must be re-checked.
 
 ---
@@ -31,6 +31,21 @@ Decisions already taken (from discussion):
 | Calibration | synthetic "experimental" data first, from a finer setting (finer mesh on few samples) |
 | Fidelity | multi-fidelity left open; assemble simple bricks first |
 
+## 1b. Decisions accepted in review 1
+
+| # | Decision |
+|---|---|
+| D1 | Case = declarative, serialisable config (geometry builder + tags, physics + BCs, numerics, outputs); cylinder-channel is the first case family, case families are plugins |
+| D2 | Two solver modes on one discretisation: time-marching (IPCS, exists) and **steady Newton** (to add; gives smooth outputs, derivatives, linear-stability low-fidelity model) |
+| D3 | Parameters carry roles (`uncertain` / `design` / `calibrate` / `nuisance`) and types (scalar, categorical, field-valued via KL) |
+| D4 | Mesh = topology separate from geometry; geometry is a map. Geometry UQ = **fixed template mesh + deformation** (harmonic extension solved with our own FE, stiffened near the obstacle) |
+| D5 | **Fields live as dof vectors on the template mesh** (reference coordinates); resampling to a physical grid only on demand (sensor operators on the solver side) |
+| D6 | No weak-form DSL: weak forms are small kernels + a generic assembler (vectorised `QᵀWQ` for linear forms, numba for nonlinear ones); coefficients are fields |
+| D7 | UQ backbone: `ParamSpace → Model → Result → Dataset`; surrogates share the model interface; field reduction uses the FE L2 inner product (mass matrix); raw-data policy: full space–time only for a flagged subset (reference / validation / calibration truth), reduced outputs + restart states otherwise |
+| D8 | **UQ wrapper is built as an independent, solver-agnostic library tested on synthetic data** (spec: [`docs/specs/UQ_WRAPPER_SPEC.md`](docs/specs/UQ_WRAPPER_SPEC.md)); pure Python; own GP / PCE / POD / sensitivity / Bayesian inference / robust-opt wrappers; sklearn + scipy allowed, PyMC-class libraries not |
+| D9 | Efficiency work is parked (§2); the solver code is **frozen** until the S-track go (§10) |
+| D10 | Avoid early lock-in: freeze only what is cheap to freeze and costly to change (§3 matrix) |
+
 ## 2. What the prototype already shows *(measured)*
 
 Code: `bench/` (micro-benchmark, P2 assembly, MMS test) and `toy/` (mesher, Taylor–Hood kit, IPCS solver, plots).
@@ -55,35 +70,38 @@ Details of the toy: [`toy/README.md`](toy/README.md). Figures in `bench/results/
 Implication: **a 2D laminar unsteady campaign of 10³–10⁴ samples is affordable on the workstation.** The hard
 parts are not the compute, they are the points in §5.
 
-## 3. Architecture (proposed)
+## 3. Architecture
 
-Layered, each layer testable alone, each specifiable to a sub-agent.
+Two tracks meeting at one data contract:
 
 ```
-src/ufe/                       (package name TBD)
-  mesh/      geometry description -> triangulation; parametric template + morphing; boundary tagging
-  fem/       reference elements (P1,P2,...), quadrature, dof maps, Q-matrix operator assembly
-  physics/   weak forms: Stokes, Navier-Stokes, (later: scalar transport, turbulence closure hooks)
-  time/      integrators (IPCS now; BDF2-EXT2, semi-Lagrangian/OIFS options)
-  linalg/    solver backends behind one interface (SuperLU now; AMG / PETSc-like later)
-  cases/     case spec = (geometry params, fluid params, inflow/forcing params, numerics) -> serialisable
-  qoi/       scalar QoIs (forces, St, ...), field extraction on a FIXED output grid, phase-aware statistics
-  runner/    ensemble execution: process pool, caching by config hash, failure handling, provenance
-  uq/        sampling, field compression (PCA/POD/KLT), surrogates, sensitivity, calibration, robust opt, multi-fidelity
-  viz/       contour / diagnostics used by tests and reports
-tests/       pytest: unit + verification ladder + regression on reference QoIs
-benchmarks/  perf scripts (the current bench/)
-examples/    toy -> runnable notebooks/scripts
+ Track S (solver)                              Track U (UQ library, independent)
+ mesh -> fem -> physics -> time/solve          core(ParamSpace, Result, Dataset, Executor)
+   -> cases -> qoi/fields -> Model adapter  ==> design, reduce, surrogate, sensitivity,
+                       (contract: UQ_WRAPPER_SPEC §2)  calibrate, robust, multifid, report
 ```
 
-Design rules that keep the door open for harder physics (see §6):
+Solver-side layout (target, **not started**): `src/ufe/{mesh,fem,physics,time,linalg,cases,qoi,runner}`, `tests/`, `benchmarks/` (today's `bench/`), `examples/`.
+UQ-side layout: `uq/uqkit/...` (see spec). The prototypes `bench/` and `toy/` stay untouched until the S-track go.
 
-1. **Coefficients are fields** (viscosity, density, forcing, inflow) — never baked-in scalars. Eddy viscosity or non-Newtonian ν later is then just a field.
-2. **Weak form → operator pipeline** (the `QᵀWQ` formulation) is element- and dimension-agnostic: P3, tets, scalar fields are additions, not rewrites.
-3. **Boundary conditions by tag**, registered in the case spec (Dirichlet, natural, time-dependent functions, body forces).
-4. **Solver and time-integrator interfaces** are swappable; matrices-constant-factorise-once is an *optimisation of one integrator*, not an assumption of the framework.
-5. **Stable dof numbering and a fixed output grid** — a sample is a fixed-length vector; this is what makes field UQ possible.
-6. **Every run is described by a serialisable config; results are addressed by its hash** (reproducibility, resume, cluster).
+Design rules (unchanged from v0.1, now D-numbered where decided):
+1. Coefficients are fields. 2. Weak form → operator pipeline is element/dimension-agnostic (D6). 3. Boundary conditions by tag.
+4. Solver/time-integrator interfaces swappable. 5. Stable dof numbering, fixed-length samples (D5). 6. Every run described by a serialisable config, results addressed by its hash.
+
+### Lock-in matrix (D10)
+
+| Freeze now (cheap to freeze, costly to change) | Keep open, with a hook now |
+|---|---|
+| Field = dof vector on a template mesh + `FieldSpec` (n_nodes, n_comp, L2 weights, reference coords, mesh_id) | Element order (spaces take `k`; only k=2 implemented) |
+| `Result` / `Dataset` schema with `schema_version`; `Status` enum | Spatial dimension (coordinate arrays `(n, dim)`; dim = 2 today; kernels dimension-agnostic where free) |
+| Parameter roles + unit-cube / standard-normal transforms in `ParamSpace` | Time integrator and linear solver (interfaces; IPCS + SuperLU today) |
+| Canonical-JSON config hashing as run identity | Coefficients as fields (constants today, field-capable API) |
+| Boundary tags as strings | Storage backend (npy + JSON now; zarr/HDF5 behind the same `Dataset` API) |
+| Time axis fixed length per `FieldSpec` (resample/phase-normalise upstream) | Executor (local pool now; Slurm later) |
+| | Reducer / surrogate / sampler implementations (protocols) |
+| | Physics model abstraction (do **not** generalise beyond Stokes/NS until a second physics is needed) |
+
+Not to be built yet: weak-form DSL, 3D, turbulence, MPI, adjoints (until the Newton solver exists), AMG, neural-network surrogates.
 
 ## 4. Numerical choices and upgrade paths
 
@@ -131,26 +149,16 @@ Ladder (each rung reuses everything below): Stokes → steady NS (Re ≤ 40) →
 
 ## 7. UQ design
 
-**Parameter taxonomy for the cylinder problem** (first-pass; to be prioritised with the user):
+Full interface draft and acceptance tests: [`docs/specs/UQ_WRAPPER_SPEC.md`](docs/specs/UQ_WRAPPER_SPEC.md). Summary:
 
-* *Fluid*: ν (⇔ Re). *Inflow*: amplitude Ū, profile shape, KL-perturbed profile, pulsation amplitude/frequency.
-* *Geometry*: R, cylinder position (cx, cy), ellipse aspect ratio / angle of attack, a second obstacle, channel height.
-* *Forcing / BC*: localised body force, outflow pressure level, rotating cylinder (control).
-* *Numerical nuisance* (for multi-fidelity): mesh level, dt.
-
-**Outputs**: scalars (St, mean/rms C_D & C_L, C_D,max, Δp, recirculation length, onset time) and fields (time-mean, RMS,
-harmonic amplitudes, phase-locked snapshots, full space–time on the fixed output grid).
-
-**Method ladder** (each step is a small, checkable brick):
-
-1. Sampling designs: Sobol/Halton, LHS, Morris trajectories; convergence monitoring.
-2. Field compression: PCA/POD (snapshot method), KLT, space–time POD; truncation by energy and by downstream error.
-3. Surrogates: GP on reduced coefficients, polynomial chaos (sparse), kernel ridge, small NNs; always with held-out error and uncertainty.
-4. Sensitivity: Morris screening, Sobol indices (surrogate-based, with bootstrap CIs), HSIC, active subspaces; *pixel-wise sensitivity maps* as the visual deliverable.
-5. Calibration: synthetic data from a finer-mesh run + noise model + sensor operator (probes / sub-window "PIV-like" / integrated forces);
-   avoid the inverse crime; MAP + Laplace, MCMC on surrogate, ensemble Kalman inversion; posterior-predictive field checks.
-6. Robust optimisation: E[J] + κ·σ[J] and CVaR on surrogate (design = geometry, uncertain = inflow / ν); adjoint later if gradients matter.
-7. Multi-fidelity: coarse/fine pairs (co-kriging, MFMC/MLMC), with calibration of the bias between levels.
+* **Backbone**: `ParamSpace` (roles, distributions, unit-cube transforms, KL input-field groups) → `Model.evaluate(θ) -> Result` → append-only, resumable `Dataset`.
+* **Components** (each behind a small protocol, each testable on synthetic data): DoE (MC, LHS, Sobol/Halton, Morris, Saltelli matrices, sequential augmentation) ·
+  field reduction (W-weighted PCA/POD, KLT, space–time POD, input KL) · surrogates (own GP, own sparse PCE, baselines; field surrogate = reducer + regressor with a split error budget) ·
+  sensitivity (Morris, Sobol with bootstrap CIs, HSIC, active subspaces, per-node Sobol maps) · calibration (own MAP/Laplace/adaptive MH/ensemble sampler/HMC/tempered SMC/EKI, SBC, surrogate-variance inflation, inverse-crime guard) ·
+  robust optimisation (SAA with common random numbers + scipy, CVaR, GP Bayesian optimisation) · multi-fidelity (MFMC/MLMC, co-kriging) · local executor with failure semantics · standard figures.
+* **Parameter taxonomy for the cylinder problem** (first pass; priorities to be set by the user): fluid ν (⇔ Re); inflow amplitude/profile/KL-perturbation/pulsation; geometry R, (cx, cy), ellipse aspect/angle, second obstacle, channel height; forcing/BC; numerical nuisance (mesh level, dt).
+* **Outputs**: scalars (St, mean/rms C_D & C_L, C_D,max, Δp, recirculation length, onset time) and fields (time-mean, RMS, harmonic amplitudes, phase-locked snapshots; full space–time for a flagged subset). The phase pathology (§5) is handled solver-side by phase-invariant outputs; the UQ library is tested against it synthetically.
+* **Size**: ≈ 7,500 lines incl. tests (spec §5).
 
 ## 8. Verification & validation ladder
 
@@ -168,32 +176,44 @@ Reference values quoted here are from memory of Schäfer & Turek (1996): **check
 * **Cluster (paused)**: because of the manifest/hash design, a Slurm array job is "chunk the manifest"; executor interface (local pool | Slurm) kept abstract. Open points for later: scheduler, shared filesystem, environment packaging.
 * **Where C++/numba might pay off (decide only after profiling)**: convective-term evaluation, AMG, ensemble-batched multi-RHS solves for fixed-geometry subproblems (pressure Poisson matrix is shared across samples; velocity matrix is shared only if ν and dt are).
 
-## 10. Work packages (handoff-ready units) and milestones
+## 10. Work tracks, work packages and milestones
 
-Each WP gets a spec (inputs, outputs, interfaces, tests, definition of done) before any sub-agent starts.
+Each WP gets a self-contained spec (inputs, outputs, interfaces, tests, definition of done) before anyone starts. **Nothing below starts without an explicit go.**
 
-| WP | Content | Depends on | Done when |
+### Track S — solver (next todos, after go; solver code frozen until then)
+
+| WP | Content | Why it matters soon | Done when |
 |---|---|---|---|
-| WP0 | Repo scaffold, env, CI-style test command, packaging of `bench/` & `toy/` into `src/ufe` | — | `pytest` green, one-command toy run |
-| WP1 | Mesh: geometry spec, boundary tagging, **fixed-topology parametric template + morphing**, quality guards | WP0 | same connectivity for all samples in the parameter box; min-angle guard |
-| WP2 | FE core: elements, quadrature, Q-matrix assembly, **curved P2 boundary**, coefficient fields | WP0 | Poisson/Stokes MMS orders; curved-cylinder area/perimeter exact |
-| WP3 | NS solver: IPCS (+ rotational), BDF2-EXT2 option, restart states, BC registry, time-dependent inflow/forcing | WP2 | Kovasznay, Taylor–Green orders; DFG QoIs inside bands |
-| WP4 | Verification suite & regression harness | WP2–3 | §8 items 1–8 automated |
-| WP5 | QoI & field extraction: forces, St fit, fixed output grid, phase-locked/mean/RMS/harmonic fields | WP3 | invariant outputs smooth along a 1-D Re sweep |
-| WP6 | Ensemble runner: manifests, hashing, pool, failures, storage | WP3, WP5 | 14-worker campaign of 500 runs resumable and reproducible |
-| WP7 | UQ slice 1 (steady regime, d ≈ 3–5): sampling, PCA, GP, Sobol maps | WP5–6 | visual sensitivity maps + held-out error |
-| WP8 | UQ slice 2 (unsteady, invariant outputs), input fields via KL | WP7 | surrogate error budget on St, mean/RMS fields |
-| WP9 | Synthetic calibration (fine-mesh truth, noise, sensors), multi-fidelity | WP8 | posterior recovers truth; no inverse crime |
-| WP10 | Robust optimisation; cluster executor; harder-physics extension spike | WP8–9 | demo problem + deployment note |
+| S1 | Package the prototype (`src/ufe`), `pytest`, config-hash run identity, status codes (CFL blow-up etc.), restart states | everything else builds on it; cheap | one-command toy run; failures reported, not NaN |
+| S2 | FE hardening: curved P2 boundary (isoparametric map), verification ladder (Poisson/Stokes MMS, Kovasznay, Taylor–Green), `k`-parametrised spaces | removes the known 2 % geometry error; trust | orders verified; DFG QoIs inside bands on two levels |
+| S3 | **Steady Newton solver** (+ optional linear-stability eigenproblem later) | smooth UQ slice 1, derivatives | DFG 2D-1 reproduced; Newton quadratic convergence |
+| S4 | Case spec + parametric cylinder family: template mesh, **harmonic-extension deformation**, mesh-quality guards, tag registry | fixed-length samples for geometry UQ | same connectivity over the parameter box; smooth QoIs on 1-D sweeps (Re, R, cy) |
+| S5 | QoI & field extraction: forces, St fit, phase-invariant outputs (mean, RMS, harmonic amplitude fields, phase-locked snapshots), `FieldSpec` with mass matrix | what UQ consumes | outputs smooth along a Re sweep |
+| S6 | Model adapter implementing the UQ contract (`Model`, `Result`, status) + first real Dataset from existing `toy/results` | integration slice | UQ library runs a study on solver data |
+| S7 | Efficiency items parked in §2 (only if blocking) | | |
 
-Suggested order / milestones:
+### Track U — UQ library (independent; spec: `docs/specs/UQ_WRAPPER_SPEC.md`)
 
-* **M0 (done)** — prototype: benchmark, toy solver, figures, this plan.
-* **M1** — WP0, WP2 (curved boundary), WP3 hardening, WP4: a trusted solver. *Gate: verification ladder green, QoIs inside DFG bands at two mesh levels.*
-* **M2** — WP1, WP5: parametric case → fixed-length samples and invariant outputs. *Gate: smooth 1-D sweeps in Re, R, cy.*
-* **M3** — WP6, WP7: first end-to-end UQ result with visuals on the steady regime.
-* **M4** — WP8: unsteady UQ.
-* **M5** — WP9; **M6** — WP10 (+ cluster).
+| WP | Content | Size (LOC) | Depends on |
+|---|---|---|---|
+| U0 | core: ParamSpace, FieldSpec, Result, Dataset, Model protocol, executor | 700 | — |
+| U1 | design (DoE) | 500 | U0 |
+| U2 | field reduction (weighted POD/PCA/KLT/space–time/input KL) | 600 | U0 |
+| U3 | surrogates (GP, PCE, baselines), field surrogate, validation | 1,200 | U0 |
+| U4 | sensitivity (Morris, Sobol, HSIC, active subspaces, field maps) | 800 | U1, U3 |
+| U5 | calibration (own Bayesian inference stack) | 1,200 | U3 |
+| U6 | robust optimisation | 600 | U3 |
+| U7 | multi-fidelity | 700 | U3 |
+| U8 | synthetic test beds + example studies | 800 | grows with U1–U7 |
+| U9 | standard figures | 400 | U1–U7 |
+
+### Milestones (gates)
+
+* **M0 (done)** prototype, benchmarks, plan.
+* **M1 (U0–U3, in parallel with S1–S2)** library core with synthetic-data tests; trusted solver package. *Gate: known-answer tests green; verification ladder green.*
+* **M2 (U4, S3–S5)** sensitivity on synthetic fields; Newton + parametric case + invariant outputs. *Gate: smooth 1-D sweeps; analytic Sobol recovered.*
+* **M3 (S6 + first study)** end-to-end UQ result on the steady regime with visuals.
+* **M4 (U5, unsteady UQ)**, **M5 (U6–U7, multi-fidelity, robust optimisation)**, **M6** cluster executor and harder-physics spike.
 
 ## 11. Risks
 
@@ -206,14 +226,29 @@ Suggested order / milestones:
 | Memory at 14 workers | per-worker budget ≈ 1.1 GB; MMD ordering or iterative solver if meshes grow |
 | Reference values misremembered | check against Schäfer & Turek before they enter tests |
 | Over-engineering before UQ results exist | gates above: one visible UQ result by M3 |
+| Contract drift between parallel tracks / sessions | contract (spec §2) frozen early, changes need orchestrator sign-off; disjoint directories; contract tests on both sides |
+| UQ library tuned to synthetic data only | S6 integration slice early (after U0–U3); synthetic beds include the phase pathology and non-uniform mesh weights |
 
-## 12. Open questions for the next iteration
+## 12. Open questions (remaining)
 
-1. **Parameter priorities**: which of the §7 inputs matter most (geometry? inflow fields? forcing)? Which are the first 3–5 for slice 1?
-2. **Geometry freedom**: cylinder radius/position only, or shapes (ellipse, second obstacle)? This decides the mesh-morphing design.
-3. **Regime first**: start with steady (Re 20–40, fast, smooth) for the first UQ slice, then unsteady — agreed?
-4. **Own vs. borrow on the UQ side**: re-code GP / PCE / Sobol / MCMC ourselves too, or use scikit-learn/scipy for these generic pieces?
-5. **Repo layout and tooling**: package name, `pytest`, environment manager, formatter, Python version.
-6. **Field output form**: preferred fixed output grid (resolution, window around the cylinder + wake vs. the whole channel).
-7. **Calibration observables**: probes, sub-window PIV-like fields, forces — which are realistic for the user's engineering case?
-8. **Hardware measurement**: OK to run `bench/microbench.py` on the 14-core machine to replace the extrapolations in §2?
+1. **Orchestration mode** for Track U (§13): dedicated session started by you, session spawned and monitored by me, or sub-agents inside one session?
+2. **Branch policy**: OK to use a separate branch `uq-wrapper` for Track U (merged into `uqfe` after review)?
+3. **Parameter priorities** for the first real study (3–5 parameters, steady regime first).
+4. **Geometry freedom** for S4: cylinder radius/position only, or ellipse / second obstacle in the first template?
+5. **Calibration observables** that are realistic for your engineering case (probes, sub-window fields, integrated forces).
+6. **Tooling**: formatter/linter rules, package names (`ufe`, `uqkit` are placeholders), minimum Python (3.11 assumed).
+7. The **go** for S-track WP1–2 (package + hardening) and/or the U-track — separate decisions.
+
+## 13. Working mode and orchestration options
+
+What exists in this environment *(capabilities visible, not yet exercised)*:
+
+| Option | How | Strengths | Limits |
+|---|---|---|---|
+| A. Dedicated session you start | you open a Claude Code session on branch `uq-wrapper` with the spec as the brief | full control, clean context, you see everything | manual hand-offs |
+| B. Session spawned and monitored by this one | `create_session` with the spec as prompt, own branch via `outcome_branch`; I poll status/events, can `send_message`, review diffs and run tests | parallel, independent context, I act as integrator | each session is a cold start (spec must be self-contained); branch push rights need your explicit OK; cost |
+| C. Sub-agents inside one session | `Agent` tool, background, one per WP with disjoint directories, optionally worktree isolation | cheap fan-out after U0; shared filesystem | reports flow into the orchestrating context; cold start per agent; no cross-agent interaction except via me |
+
+Recommended: **B or A for Track U as a whole, with C used *inside* that session for the parallel WPs (U1/U2/U3 after U0)**; I stay the integrator
+(contract owner, reviewer, owner of `pyproject.toml`/`uv.lock`, merges to `uqfe`). Track S stays in this session (it needs the context we built).
+Safeguards: disjoint directories, spec §9 working agreement, per-WP short reports, contract tests, nothing merged without passing the suite.
