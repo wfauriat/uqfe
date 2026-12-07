@@ -11,6 +11,7 @@ import numpy as np
 from uqkit.core.dataset import Dataset, SchemaMismatchError
 from uqkit.core.hashing import config_hash
 from uqkit.core.model import Design, Model
+from uqkit.core.params import ParamSpace
 from uqkit.core.results import Result, Status
 from uqkit.core.store import DatasetStore
 from uqkit.exec.executors import Executor
@@ -73,19 +74,34 @@ class Study:
     never recomputed, so ``run`` after a crash (or with a larger ``n``) continues where it
     stopped.  A different model/design/seed configuration raises ``ConfigMismatchError``.
     ``chunk_size`` bounds the work lost on a crash (default ``max(8, 4 * workers)``).
+
+    Role subsets: ``space`` (e.g. ``model.space.select(Role.UNCERTAIN)``) and/or ``fixed``
+    (``{name: value}``) restrict the study to a sub-space; the other parameters take their
+    ``fixed`` value, else their ``nominal`` (see ``ParamSpace.embed``).  With only ``fixed``
+    given, the study space is the model space minus the fixed names.  The stored dataset lives
+    in the study (sub-)space.
     """
 
     def __init__(self, model: Model, design: Design, store, seed: int = 0,
-                 chunk_size: int | None = None) -> None:
+                 chunk_size: int | None = None, space: ParamSpace | None = None,
+                 fixed: dict[str, float] | None = None) -> None:
         self.model, self.design, self.seed = model, design, int(seed)
+        self.fixed = {k: float(v) for k, v in (fixed or {}).items()}
+        if space is None:
+            keep = tuple(p for p in model.space.params if p.name not in self.fixed)
+            space = ParamSpace(keep, {g: s for g, s in model.space.field_inputs.items()
+                                      if any(p.group == g for p in keep)})
+        self.space = space
+        model.space.embed(np.zeros(space.d), space, self.fixed)  # fail early if under-specified
         self.store = DatasetStore(Path(store))
         self.chunk_size = chunk_size
         self.config_hash = config_hash({"model": model_config(model),
-                                        "design": _design_config(design), "seed": self.seed})
+                                        "design": _design_config(design), "seed": self.seed,
+                                        "space": self.space.to_config(), "fixed": self.fixed})
 
     def _template(self) -> Dataset:
         m = self.model
-        return Dataset(m.space, m.scalar_names, m.field_specs,
+        return Dataset(self.space, m.scalar_names, m.field_specs,
                        meta={"code_version": CODE_VERSION, "config_hash": self.config_hash})
 
     def _open(self) -> None:
@@ -105,9 +121,9 @@ class Study:
         have = 0 if plan is None else len(plan)
         if have < n:
             rng = np.random.default_rng([self.seed, have])
-            new = np.asarray(self.design.generate(self.model.space, n - have, rng,
+            new = np.asarray(self.design.generate(self.space, n - have, rng,
                                                   existing=plan), dtype=float)
-            if new.shape != (n - have, self.model.space.d) or np.any(new < 0) or np.any(new > 1):
+            if new.shape != (n - have, self.space.d) or np.any(new < 0) or np.any(new > 1):
                 raise ValueError(f"design returned shape {new.shape} / values outside [0,1]")
             plan = new if plan is None else np.concatenate([plan, new])
             self.store.save_plan(plan)
@@ -127,12 +143,12 @@ class Study:
         done = self.store.n_rows
         chunk = self.chunk_size or max(8, 4 * int(getattr(executor, "n_workers", 1)))
         task = _EvalTask(self.model, self.config_hash)
-        space = self.model.space
         for lo in range(done, n, chunk):
             hi = min(lo + chunk, n)
             U = plan[lo:hi]
-            thetas = space.from_unit(U)
-            results = executor.map(task, list(thetas))
+            thetas = self.space.from_unit(U)
+            full = self.model.space.embed(thetas, self.space, self.fixed)
+            results = executor.map(task, list(full))
             part = self._template()
             part.append(thetas, results, U=U, fidelity=int(self.model.fidelity))
             self.store.append(part)

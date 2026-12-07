@@ -136,3 +136,32 @@ def test_status_failures_recorded_via_study(tmp_path):
     ds = Study(m, UniformDesign(), tmp_path / "f").run(SerialExecutor(), 50)
     assert set(np.unique(ds.status)) <= {int(Status.OK), int(Status.CFL_BLOWUP)}
     assert np.all(np.isnan(ds.scalars[~ds.valid()])) and np.all(np.isfinite(ds.scalars[ds.valid()]))
+
+
+def test_study_over_role_subset_with_fixed(tmp_path):
+    from uqkit.core import Param, ParamSpace, Result, Role, Uniform
+
+    class M:
+        space = ParamSpace((Param("x", Uniform(0, 1)), Param("d", Uniform(0, 10), Role.DESIGN,
+                                                              nominal=5.0),
+                            Param("c", Uniform(0, 1), Role.CALIBRATE)))
+        scalar_names, field_specs, fidelity, cost_estimate = ["y"], {}, 0, 1.0
+
+        def evaluate(self, theta):
+            return Result(scalars={"y": float(theta[0] + 100 * theta[1] + 1e4 * theta[2])})
+
+    m = M()
+    sub = m.space.select(Role.UNCERTAIN)
+    with pytest.raises(ValueError, match="'c'"):  # c has no nominal and is not fixed
+        Study(m, UniformDesign(), tmp_path / "a", space=sub)
+    st = Study(m, UniformDesign(), tmp_path / "a", space=sub, fixed={"c": 0.5})
+    ds = st.run(SerialExecutor(), 6)
+    assert ds.space.names == ["x"] and ds.theta.shape == (6, 1)
+    np.testing.assert_allclose(ds.scalars[:, 0], ds.theta[:, 0] + 500 + 5000)
+    # fixed alone: study space = model space minus fixed names
+    st2 = Study(m, UniformDesign(), tmp_path / "b", fixed={"c": 0.0, "d": 1.0})
+    assert st2.space.names == ["x"]
+    # changing fixed values changes the config hash -> store guard
+    with pytest.raises(ConfigMismatchError):
+        Study(m, UniformDesign(), tmp_path / "a", space=sub, fixed={"c": 0.6}).run(
+            SerialExecutor(), 2)

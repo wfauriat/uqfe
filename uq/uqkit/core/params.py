@@ -32,10 +32,17 @@ class Param:
     role: Role = Role.UNCERTAIN
     group: str | None = None
     unit: str = ""
+    nominal: float | None = None
+
+    def __post_init__(self) -> None:
+        if self.nominal is not None:
+            x = np.array([float(self.nominal)])
+            if not np.isfinite(self.dist.logpdf(x)[0]):
+                raise ValueError(f"nominal of {self.name!r} lies outside the support")
 
     def to_config(self) -> dict[str, Any]:
         return {"name": self.name, "dist": self.dist.to_config(), "role": self.role.value,
-                "group": self.group, "unit": self.unit}
+                "group": self.group, "unit": self.unit, "nominal": self.nominal}
 
 
 @dataclass(frozen=True, eq=False)
@@ -147,6 +154,41 @@ class ParamSpace:
             out[:, j] = fn(p, A2[:, j])
         return out[0] if one else out
 
+    def nominal_vector(self) -> np.ndarray:
+        """Nominal values of all parameters (error if any ``nominal`` is unset)."""
+        missing = [p.name for p in self.params if p.nominal is None]
+        if missing:
+            raise ValueError(f"no nominal value for parameters {missing}")
+        return np.array([p.nominal for p in self.params], dtype=float)
+
+    def embed(self, theta_sub, sub_space: ParamSpace,
+              fixed: dict[str, float] | None = None) -> np.ndarray:
+        """Full-dimension theta rows from rows of ``sub_space``.
+
+        Parameters absent from ``sub_space`` take ``fixed[name]`` if given, else their
+        ``nominal``; if neither exists a ``ValueError`` names the parameters.
+        """
+        fixed = fixed or {}
+        unknown = [n for n in (*sub_space.names, *fixed) if n not in self.names]
+        if unknown:
+            raise ValueError(f"unknown parameters {unknown}")
+        A = np.asarray(theta_sub, dtype=float)
+        one = A.ndim == 1
+        A = np.atleast_2d(A)
+        if A.shape[1] != sub_space.d:
+            raise ValueError(f"expected {sub_space.d} columns, got {A.shape[1]}")
+        out = np.empty((A.shape[0], self.d))
+        for j, p in enumerate(self.params):
+            if p.name in sub_space.names:
+                out[:, j] = A[:, sub_space.index(p.name)]
+            elif p.name in fixed:
+                out[:, j] = float(fixed[p.name])
+            elif p.nominal is not None:
+                out[:, j] = p.nominal
+            else:
+                raise ValueError(f"parameter {p.name!r} is neither selected, fixed nor nominal")
+        return out[0] if one else out
+
     def from_unit(self, U) -> np.ndarray:
         """Inverse-CDF transform ``[0,1]^d -> theta`` (physical values)."""
         return self._cols(U, lambda p, u: p.dist.ppf(u))
@@ -178,7 +220,7 @@ class ParamSpace:
     @classmethod
     def from_config(cls, cfg: dict[str, Any]) -> ParamSpace:
         ps = tuple(Param(c["name"], distribution_from_config(c["dist"]), Role(c["role"]),
-                         c["group"], c["unit"]) for c in cfg["params"])
+                         c["group"], c["unit"], c.get("nominal")) for c in cfg["params"])
         return cls(ps, {g: FieldInputSpec.from_config(c) for g, c in cfg["field_inputs"].items()})
 
     def config_hash(self) -> str:

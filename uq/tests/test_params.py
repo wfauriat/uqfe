@@ -113,3 +113,29 @@ def test_config_roundtrip_and_hash():
         config_hash({"b": [2.5, 3], "a": 1})
     assert config_hash({"x": np.arange(3)}) != config_hash({"x": np.arange(4)})
     assert config_hash({"x": float("nan")}) == config_hash({"x": np.nan})
+
+
+def test_nominal_embed_and_validation():
+    sp = ParamSpace((
+        Param("a", Uniform(0, 1), Role.UNCERTAIN),
+        Param("b", Uniform(0, 1), Role.DESIGN, nominal=0.25),
+        Param("c", Discrete((1.0, 2.0)), Role.CALIBRATE),
+        Param("k", Discrete((1.0, 2.0)), Role.NUISANCE, nominal=2.0),
+    ))
+    sub = sp.select(Role.UNCERTAIN)
+    with pytest.raises(ValueError, match="'c'"):
+        sp.embed(np.array([[0.7]]), sub)
+    full = sp.embed(np.array([[0.7], [0.1]]), sub, fixed={"c": 1.0})
+    np.testing.assert_array_equal(full, [[0.7, 0.25, 1.0, 2.0], [0.1, 0.25, 1.0, 2.0]])
+    full = sp.embed(np.array([0.7]), sub, fixed={"c": 2.0, "b": 0.9})
+    np.testing.assert_array_equal(full, [0.7, 0.9, 2.0, 2.0])
+    with pytest.raises(ValueError):
+        sp.nominal_vector()
+    with pytest.raises(ValueError):
+        sp.embed(np.array([0.7]), sub, fixed={"zzz": 1.0})
+    with pytest.raises(ValueError):
+        Param("x", Uniform(0, 1), nominal=2.0)
+    with pytest.raises(ValueError):
+        Param("x", Discrete((1.0, 2.0)), nominal=1.5)
+    assert ParamSpace.from_config(sp.to_config()).config_hash() == sp.config_hash()
+    assert ParamSpace((sp.params[1], sp.params[3])).nominal_vector().tolist() == [0.25, 2.0]
