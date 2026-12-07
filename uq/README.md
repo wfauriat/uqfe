@@ -1,4 +1,4 @@
-# uqkit (stages A+B: core, exec, design, reduce, surrogate, validation)
+# uqkit (core, exec, design, reduce, surrogate, validation, sensitivity, calibrate)
 
 Solver-independent UQ toolkit; see `docs/DECISIONS.md` and `docs/specs/UQ_WRAPPER_SPEC.md`.
 
@@ -34,4 +34,17 @@ from uqkit.validation import kfold
 gp = GaussianProcess(kernel="matern52").fit(ds.U, ds.scalars[:, 0]); mu, sd = gp.predict(ds.U[:5], return_std=True)
 fs = FieldSurrogate(FieldPCA(), lambda: GaussianProcess(), rank=8).fit(ds.U, ds.fields["u"], fm.field_specs["u"])
 fs.error_budget(ds.U, ds.fields["u"])       # truncation / regression / total
+
+# U4 sensitivity: Sobol (bootstrap CIs), Morris, HSIC, active subspace, field Sobol maps
+from uqkit.sensitivity import sobol, morris
+res = sobol(model, None, 1024, np.random.default_rng(0), n_boot=50)   # Model on the unit cube
+res.to_dict().keys()
+
+# U5 calibrate: Bayesian calibration (MAP, Laplace, AM, ensemble, HMC, SMC, ES-MDA/EKI)
+from uqkit.calibrate import ForwardMap, LogPosterior, NoiseModel, laplace, tempered_smc
+from uqkit.testing.functions_u5 import LinearGaussian
+lg = LinearGaussian(np.random.default_rng(0).standard_normal((6, 3)), [0, 0, 0], [1, 1, 1], sigma=0.3)
+y, _ = lg.simulate(np.random.default_rng(1))
+post = tempered_smc(LogPosterior(ForwardMap(lg.forward_fn(), lg.space), y, NoiseModel.iid(0.3)))
+post.mean(), lg.posterior(y)[0]               # sampled vs exact conjugate posterior mean
 ```
