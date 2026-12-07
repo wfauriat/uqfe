@@ -5,12 +5,12 @@ developed together on the cylinder-in-channel (von Kármán street) problem. Pla
 
 | Path | Content |
 |---|---|
-| `src/ufe/` | solver package (S-track): mesh, FE (P1/P2, isoparametric geometry), Taylor–Hood NS operators, IPCS and steady (Newton / Picard) solvers, continuation, parametric sensitivities, linear stability, QoIs, case families, runner + CLI. Specs: [`S1_S2_SPEC.md`](docs/specs/S1_S2_SPEC.md), [`S3_SPEC.md`](docs/specs/S3_SPEC.md) |
+| `src/ufe/` | solver package (S-track): mesh, FE (P1/P2, isoparametric geometry), Taylor–Hood NS operators, IPCS and steady (Newton / Picard) solvers, continuation, parametric sensitivities, linear stability, phase-invariant QoIs/fields (S5), `ufe.uq` adapter (S6), case families, runner + CLI. Specs: [`S1_S2_SPEC.md`](docs/specs/S1_S2_SPEC.md), [`S3_SPEC.md`](docs/specs/S3_SPEC.md), [`S5_S6_SPEC.md`](docs/specs/S5_S6_SPEC.md) |
 | `uq/` | `uqkit` UQ library (U-track): parameters, datasets, designs, reduction, surrogates, sensitivity, calibration. Spec: [`docs/specs/UQ_WRAPPER_SPEC.md`](docs/specs/UQ_WRAPPER_SPEC.md) |
 | `integration/` | integration probe: the prototype solver as a `uqkit.Model`, campaigns and analyses |
 | `toy/`, `bench/` | frozen prototypes (the probe still runs on `toy/`) |
-| `docs/verification/` | verification ladder, DFG benchmark results, S3 results (Newton, sensitivities, critical Re) |
-| `benchmarks/` | long benchmark studies (`dfg_study.py`, `s3_study.py`) |
+| `docs/verification/` | verification ladder, DFG benchmark results, S3 results (Newton, sensitivities, critical Re), S6 steady UQ study |
+| `benchmarks/` | long benchmark studies (`dfg_study.py`, `s3_study.py`, `s6_steady_study.py`) |
 
 ## Setup
 
@@ -40,6 +40,14 @@ r.status, r.summary["St"], r.history["cl"]          # failures are data: r.statu
 
 s = run(PRESETS["dfg-2d1"].replace(physics={"nu": 5e-4}, outputs={"sensitivities": ["nu", "tilt"], "stability": 4}))
 s.summary["cd"], s.summary["dcd_dnu"], s.summary["lambda1_re"], s.summary["stable"]   # QoI, derivative, stability
+
+from ufe.uq import CylinderModel
+from uqkit.design import Sobol
+from uqkit.exec import LocalPoolExecutor, Study
+
+model = CylinderModel(mode="steady", level="level0", mass="consistent")
+with LocalPoolExecutor(workers=6, blas_threads=1) as ex:
+    ds = Study(model, Sobol(), "runs/steady_demo", seed=0).run(ex, n=32)
 ```
 
 Eigen-solves and benchmarks should run with `OMP_NUM_THREADS=OPENBLAS_NUM_THREADS=MKL_NUM_THREADS=1` (concurrent

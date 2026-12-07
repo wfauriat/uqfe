@@ -235,13 +235,29 @@ class CylinderSetup:
         return q, r
 
 
+@lru_cache(maxsize=8)
+def _build_base_cached(mc_key: str, quad_degree: int):
+    import json
+    mc = MeshConfig(**json.loads(mc_key))
+    g = geometry(mc)
+    mesh = make_mesh(mc)
+    geo = GeometryMap(mesh, mc.geometry_order)
+    V, Q = Space(mesh, 2, geo), Space(mesh, 1, geo)
+    ops = TaylorHoodOperators(V, Q, degree=quad_degree)
+    probes = point_matrix(Q, [(g["cx"] - g["R"], g["cy"]), (g["cx"] + g["R"], g["cy"])])
+    return mesh, V, Q, ops, probes
+
+
 def setup(cfg: RunConfig, mesh: Mesh | None = None) -> CylinderSetup:
     mc, ph, nm = cfg.mesh, cfg.physics, cfg.numerics
     g = geometry(mc)
-    mesh = mesh if mesh is not None else make_mesh(mc)
-    geo = GeometryMap(mesh, mc.geometry_order)
-    V, Q = Space(mesh, 2, geo), Space(mesh, 1, geo)
-    ops = TaylorHoodOperators(V, Q, degree=nm.quad_degree)
+    if mesh is None:
+        mesh, V, Q, ops, probes = _build_base_cached(canonical_json(mc), nm.quad_degree)
+    else:
+        geo = GeometryMap(mesh, mc.geometry_order)
+        V, Q = Space(mesh, 2, geo), Space(mesh, 1, geo)
+        ops = TaylorHoodOperators(V, Q, degree=nm.quad_degree)
+        probes = point_matrix(Q, [(g["cx"] - g["R"], g["cy"]), (g["cx"] + g["R"], g["cy"])])
     if nm.solver == "ipcs":
         bc = {"inflow": inflow_profile(g, ph.Ubar, ph.tilt, ph.ramp), "wall": 0.0, "cylinder": 0.0}
         solver = IPCS(ops, ph.nu, nm.dt, bc, pressure_dirichlet=("outflow",), lumped_projection=nm.lumped_projection,
@@ -251,6 +267,5 @@ def setup(cfg: RunConfig, mesh: Mesh | None = None) -> CylinderSetup:
         solver = SteadyNS(ops, ph.nu, bc, pin_pressure=False, force_tags=("cylinder",), method=nm.steady_method)
     else:
         raise NotImplementedError(f"solver {nm.solver!r} for cylinder_channel (have: ipcs, steady)")
-    probes = point_matrix(Q, [(g["cx"] - g["R"], g["cy"]), (g["cx"] + g["R"], g["cy"])])
     u_peak = 1.5 * ph.Ubar * (1 + abs(ph.tilt))
     return CylinderSetup(cfg, mesh, V, Q, ops, solver, 2 * g["R"], u_peak, probes)

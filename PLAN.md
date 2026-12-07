@@ -188,8 +188,8 @@ Each WP gets a self-contained spec (inputs, outputs, interfaces, tests, definiti
 | S2 | FE hardening: curved P2 boundary (isoparametric map), verification ladder (Poisson/Stokes MMS, Kovasznay, Taylor–Green), `k`-parametrised spaces | removes the known 2 % geometry error; trust | orders verified; DFG QoIs inside bands on two levels |
 | S3 | **Steady Newton solver** + sensitivities + linear stability — **done** (spec + outcome: `docs/specs/S3_SPEC.md`) | smooth UQ slice 1, derivatives | DFG 2D-1 reproduced; Newton quadratic convergence |
 | S4 | Case spec + parametric cylinder family: template mesh, **harmonic-extension deformation**, mesh-quality guards, tag registry | fixed-length samples for geometry UQ | same connectivity over the parameter box; smooth QoIs on 1-D sweeps (Re, R, cy) |
-| S5 | QoI & field extraction: forces, St fit, phase-invariant outputs (mean, RMS, harmonic amplitude fields, phase-locked snapshots), `FieldSpec` with mass matrix | what UQ consumes | outputs smooth along a Re sweep |
-| S6 | Model adapter implementing the UQ contract (`Model`, `Result`, status) + first real Dataset from existing `toy/results` | integration slice | UQ library runs a study on solver data |
+| S5 | QoI & field extraction: forces, St fit, phase-invariant outputs (mean, RMS, harmonic amplitude fields, phase-locked snapshots), `FieldSpec` with mass matrix — **done** (`docs/specs/S5_S6_SPEC.md`) | what UQ consumes | outputs smooth along a Re sweep |
+| S6 | Model adapter implementing the UQ contract (`Model`, `Result`, status) + first real Dataset on `ufe` — **done** (`docs/specs/S5_S6_SPEC.md`, `docs/verification/S6_STUDY.md`) | integration slice | UQ library runs a study on solver data |
 | S7 | Efficiency items parked in §2 (only if blocking) | | |
 
 ### Track U — UQ library (independent; spec: `docs/specs/UQ_WRAPPER_SPEC.md`)
@@ -395,3 +395,24 @@ Safeguards: disjoint directories, spec §9 working agreement, per-WP short repor
 * **Open decisions for the user**: S4–S5 order (template mesh + morphing, invariant outputs) and/or U6–U7 (possibly after
   the O1–O3 fix round); mesh level(s) of the first real UQ study; regime boxes for the first study given Re_c ≈ 48.9
   (steady ≤ 45 with Newton + gradients, unsteady ≥ 55).
+
+### A.13 S5 and S6 done on feature branch `feat/s5-s6` (2026-12-07, night)
+
+* **Done** (spec + outcome `docs/specs/S5_S6_SPEC.md`; study report `docs/verification/S6_STUDY.md`, `benchmarks/s6_steady_study.py`):
+  * **S5**: consistent P1 mass matrix `M1` on `TaylorHoodOperators`; `FieldGrid` / `field_grid`, 2-pass zero-crossing
+    refinement (`lift_crossings`), complete-period `unsteady_qois`, `fit_phase_cycle` / `evaluate_phase_cycle` (complex
+    harmonics + K-phase limit cycle), `OnlineFieldStats`; schema bumped `ufe.run/3` (`/1` and `/2` still readable);
+    runner persists/reloads `fields.npz` and maps missing shedding to `Status.NO_CONVERGENCE`; per-process operator
+    caching in `ufe.cases.cylinder_channel`.
+  * **S6**: `ufe.uq.CylinderModel` implementing `uqkit.core.Model` (`steady` + `unsteady`, `level0/1/2` fidelities,
+    consistent `M1` or lumped `m1`, picklable for `spawn` pools, exact S3 analytic scalar + field `gradient()` wired
+    into `uqkit.calibrate.ForwardMap`, zero `uqkit` import in core `ufe`).
+* **End-to-end steady study (`S6_STUDY.md`)**: 64/64 OK level-0 Newton runs in **21.5 s** on 6 warm workers (1.56 s/run);
+  5-fold CV $Q^2 \ge 0.99985$ on all scalars and $\ge 0.99996$ on all fields (`vel`, `p`, `omega`, consistent `M1`, rank 6);
+  S3's exact P2 `La` achieves $Q^2 = 0.999987$ and 90% coverage `1.000` (P1 interpolation noise gone); $C_D$ active
+  subspace matches exact S3 gradients to **0.724°**; non-inverse-crime calibration against a **`level1`** truth gives
+  agreement to 4–5 digits between level-0 GP SMC (1.4 s) and direct level-0 FE Laplace with exact S3 Jacobians (45.7 s).
+* **Tests**: 66 fast `ufe` tests green, `ruff` clean. Note for Track U: `uqkit.calibrate.optim.laplace` evaluates
+  `target.logpdf_z(Z)` on all `n_samples` Laplace draws (expensive on direct FE models unless `n_samples` is small).
+* **Remaining**: S4 (template mesh + harmonic-extension deformation for geometry UQ), U6–U7 (and optional O1–O4 fix
+  round), merging `feat/s5-s6` into `uqfe` after review.

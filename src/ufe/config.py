@@ -19,8 +19,8 @@ import numpy as np
 __all__ = ["canonical_json", "config_hash", "MeshConfig", "PhysicsConfig", "NumericsConfig", "OutputConfig",
            "RunConfig", "SCHEMA_VERSION"]
 
-SCHEMA_VERSION = "ufe.run/2"
-READABLE_SCHEMAS = ("ufe.run/1", "ufe.run/2")      # /1 lacks the S3 fields: their defaults are filled in
+SCHEMA_VERSION = "ufe.run/3"
+READABLE_SCHEMAS = ("ufe.run/1", "ufe.run/2", "ufe.run/3")    # older schemas get defaults for newly added fields
 
 
 def _plain(o: Any) -> Any:
@@ -110,7 +110,11 @@ class OutputConfig:
     """What the runner stores: scalar history every ``history_every`` steps, vertex snapshots every
     ``snapshot_every`` steps (0 = none), the final state for restarts.  Steady runs: derivatives of the QoIs with
     respect to the parameters in ``sensitivities`` (case-family names), the ``stability`` leading eigenvalues
-    (0 = off), and with ``save_fields`` the sensitivity fields and eigenmodes in ``steady.npz``."""
+    (0 = off), and with ``save_fields`` the vertex fields (``fields.npz``) and sensitivity fields / eigenmodes
+    (``steady.npz``).  Unsteady phase-invariant extraction (S5): set ``t_avg`` (start of the averaging window) to
+    compute period-averaged scalar QoIs, mean/RMS fields, and (when ``cycle_phases > 0`` and ``cycle_harmonics > 0``)
+    complex harmonics and the phase-locked limit cycle; ``require_shedding=True`` reports ``NO_CONVERGENCE`` when no
+    limit cycle develops."""
 
     history_every: int = 1
     snapshot_every: int = 0
@@ -118,6 +122,13 @@ class OutputConfig:
     sensitivities: tuple[str, ...] = ()
     stability: int = 0
     save_fields: bool = False
+    t_avg: float | None = None
+    avg_every: int = 10
+    cycle_phases: int = 16
+    cycle_harmonics: int = 4
+    require_shedding: bool = False
+    min_cl_amp: float = 0.02
+    save_inst_fields: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "sensitivities", tuple(self.sensitivities))

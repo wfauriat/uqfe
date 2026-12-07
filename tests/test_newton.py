@@ -71,13 +71,16 @@ def test_steady_run_outputs(dfg2d1, tmp_path):
 
 
 def test_schema_v1_configs_are_read_with_new_defaults(dfg2d1):
+    from ufe.config import SCHEMA_VERSION
+
     d = dfg2d1.to_dict()
     for k in ("steady_method", "picard_warmup", "continuation"):
         d["numerics"].pop(k)
-    for k in ("sensitivities", "stability", "save_fields"):
+    for k in ("sensitivities", "stability", "save_fields", "t_avg", "avg_every",
+              "cycle_phases", "cycle_harmonics", "require_shedding", "min_cl_amp", "save_inst_fields"):
         d["outputs"].pop(k)
     d["schema_version"] = "ufe.run/1"
     cfg = RunConfig.from_dict(d)
-    assert cfg == dfg2d1 and cfg.schema_version == "ufe.run/2"
+    assert cfg == dfg2d1 and cfg.schema_version == SCHEMA_VERSION
     assert RunConfig.from_json(dfg2d1.replace(outputs={"sensitivities": ["nu"]}).to_json()).outputs.sensitivities \
         == ("nu",)

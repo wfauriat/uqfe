@@ -67,7 +67,10 @@ class TaylorHoodOperators:
         self._ov, self._oq = ov, oq
         wq = ov.wq
         self.wq = wq
-        self.M2 = form(ov.val, ov.val, wq)                                   # P2 mass
+        M2 = form(ov.val, ov.val, wq)
+        self.M2 = (0.5 * (M2 + M2.T)).tocsr()                                # P2 mass (symmetrised)
+        M1 = form(oq.val, oq.val, wq)
+        self.M1 = (0.5 * (M1 + M1.T)).tocsr()                                # P1 consistent mass (symmetrised)
         self.K2 = (form(ov.dx, ov.dx, wq) + form(ov.dy, ov.dy, wq)).tocsr()  # P2 stiffness
         self.Kp = (form(oq.dx, oq.dx, wq) + form(oq.dy, oq.dy, wq)).tocsr()  # P1 stiffness
         self.Dx = form(oq.val, ov.dx, wq)                                    # (nv x nd)  int psi_i d_x phi_j
