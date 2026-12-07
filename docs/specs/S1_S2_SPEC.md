@@ -100,7 +100,7 @@ DFG (`docs/verification/DFG_RESULTS.md`, `benchmarks/dfg_study.py`):
   FeatFlow's finest exemplary value 0.9859 (itself just below the 1996 interval), so the slow test accepts [0.985, 1.01].
 * The isoparametric boundary matters most for C_D (2D-1, level 0: 5.5743 → 5.5781; reference 5.5795).
 
-**Consequences for the UQ track.** Level 0 is good to ~0.1 % on C_D/St/Δp and ~2 % on lift; a UQ study on lift-type outputs
+**Consequences for the UQ track.** Level 0 (relative to level 2) is good to ~0.03–0.15 % on C_D and Δp, ~0.9 % on St and ~2 % on lift; a UQ study on lift-type outputs
 should use level 1 (≈ 2× cost) or treat the level as a multi-fidelity axis. Δp and L_r-type point outputs carry a mesh-noise
 floor of a few 1e-3 at levels 0–1 (consistent with the probe finding on L_r).
 

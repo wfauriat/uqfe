@@ -4,6 +4,9 @@
 % Grounding (paths kept in comments, not in the text): PLAN.md (s.2-6, Addendum A), toy/README.md, toy/mesh.py,
 %   toy/fem.py, toy/ns.py, toy/run_cases.py, integration/cylinder_model.py, docs/INTEGRATION_PROBE.md,
 %   docs/REVIEW_GATE_B.md, bench/*.py, bench/results/*, docs/theory/checks/code_consistency.py
+% S1-S2 update: docs/specs/S1_S2_SPEC.md (s.7 outcome), PLAN.md A.9, src/ufe/fem/{geometry,space,quadrature,elements}.py,
+%   src/ufe/qoi.py, src/ufe/solvers/{steady,ipcs}.py, src/ufe/physics/ns.py, src/ufe/cases/{cylinder_channel,dfg_reference}.py,
+%   src/ufe/verification.py, docs/verification/S2_VERIFICATION.md, docs/verification/DFG_RESULTS.md
 % =====================================================================================================
 \documentclass[10pt,a4paper]{article}
 
@@ -17,11 +20,13 @@
 \usepackage{graphicx}
 \usepackage{xcolor}
 \usepackage{enumitem}
+\usepackage{multicol}
+\usepackage{longtable}
 \usepackage[font=small,labelfont=bf]{caption}
 \usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
 \usepackage[nameinlink]{cleveref}
 
-\graphicspath{{../../toy/results/}{../../bench/results/}{../../integration/results/}}
+\graphicspath{{../../toy/results/}{../../bench/results/}{../../integration/results/}{../verification/}}
 \setlist{itemsep=2pt,topsep=3pt,parsep=0pt}
 \setlength{\parindent}{0pt}
 \setlength{\parskip}{4pt plus 1pt}
@@ -89,15 +94,16 @@
 \title{\textbf{Owned finite-element flow solver, wrapped in UQ}\\[2pt]
 \large Companion theory document: the formalism and the mathematical issues of the cylinder-in-a-channel toy problem}
 \author{}
-\date{Living document --- first version, 2026-12-07}
+\date{Living document --- first version 2026-12-07; updated for work packages S1--S2 (solver package, curved elements, verification ladder)}
 
 \begin{document}
 \maketitle
 
 \begin{abstract}\noindent
 This document explains, for a reader who is scientifically trained but not necessarily familiar with finite elements or fluid mechanics, the mathematics
-behind the toy solver of this repository: two-dimensional incompressible flow around a cylinder in a channel (the von K\'arm\'an street), discretised with
-Taylor--Hood finite elements on triangles and advanced in time with an incremental pressure-correction scheme. It also records where this formalism creates
+behind the flow solver of this repository: two-dimensional incompressible flow around a cylinder in a channel (the von K\'arm\'an street), discretised with
+Taylor--Hood finite elements on triangles with isoparametric curved cells along the cylinder, advanced in time with an incremental pressure-correction scheme, and
+solved for steady states with a coupled Picard--Oseen iteration; a ladder of exact and manufactured solutions verifies the convergence orders. It also records where this formalism creates
 difficulties for the planned uncertainty-quantification (UQ) layer. Every section carries a status tag saying whether what it describes exists in the code
 (\tImp), is a planned work package (\tPlan{Sn}), a longer-term possibility (\tFut) or an unfinished sketch (\tProv).
 The UQ-side mathematics is deliberately not developed here yet (\cref{sec:uq}).
@@ -105,17 +111,18 @@ The UQ-side mathematics is deliberately not developed here yet (\cref{sec:uq}).
 
 \subsection*{How to read this document}
 \begin{itemize}
-\item \textbf{Status tags.} \tImp\ exists in \texttt{toy/} and the equations are meant to match the code line by line; \tPlan{S1}--\tPlan{S4} are the solver work packages of the project plan
-(S1 package and run identity, S2 FE hardening and verification ladder, S3 steady Newton solver, S4 template mesh and morphing); \tFut\ is neither planned in detail nor started; \tProv\ is a placeholder.
-\item \textbf{Numbers.} Every quantitative statement comes from a file of the repository and is quoted, not re-derived. Values from the literature are written from memory and carry the marker
-\tbv\ (``to be verified'' against the original source) --- they must not be used in tests before being checked.
-\item \textbf{Equations ``as implemented''.} Equations introduced with the words \emph{as implemented} are matched against \texttt{toy/fem.py} and \texttt{toy/ns.py}; the checks that can be
+\item \textbf{Status tags.} \tImp\ exists in the solver package \texttt{src/ufe} and the equations are meant to match the code line by line. The prototype \texttt{toy/} is its frozen predecessor:
+on the prototype's mesh \texttt{ufe} reproduces its operators and its force histories to round-off, so statements about the prototype (and the integration probe, which still runs on it) remain valid.
+\tPlan{Sn} refers to the solver work packages of the plan (S1--S2 done; S3 Newton, S4 template mesh and morphing, S5--S6 outputs and UQ adapter planned);
+\tPlan{on demand} marks upgrades kept in reserve until a measurement requires them; \tFut\ is neither planned in detail nor started; \tProv\ is a placeholder.
+\item \textbf{Numbers.} Every quantitative statement comes from a file of the repository and is quoted, not re-derived. Values from the literature that have not been checked against the source carry the marker
+\tbv\ (``to be verified'') and must not be used in tests; the DFG benchmark values (\cref{sec:dfg}) have been checked at the source.
+\item \textbf{Equations ``as implemented''.} Equations introduced with the words \emph{as implemented} are matched against \texttt{src/ufe} (and, for the parts inherited unchanged, against \texttt{toy/}); the checks that can be
 run mechanically are in \texttt{docs/theory/checks/code\_consistency.py} and summarised in \cref{app:consistency}.
-\item \textbf{Notation} is collected in \cref{app:notation}, a glossary of terms in \cref{app:glossary}, references (all to be verified) in \cref{app:refs}.
+\item \textbf{Notation} is collected in \cref{app:notation}, a glossary of terms in \cref{app:glossary}, references in \cref{app:refs}.
 \end{itemize}
 
-\tableofcontents
-\newpage
+{\small\setlength{\columnsep}{1.5em}\begin{multicols}{2}\tableofcontents\end{multicols}}
 
 % =====================================================================================================
 \section{Physics of the problem \tImp}\label{sec:physics}
@@ -152,7 +159,8 @@ Boundary conditions are imposed on the parts of $\partial\Omega$:
 \nu\,\partial_n\vu-p\,\vn=\bm0 .
 \end{equation}
 This does not prescribe anything about the velocity; it says the traction exerted on the outflow section vanishes. It is called \emph{natural} because it emerges from the weak form without being imposed
-(\cref{sec:fem}). It lets vortices leave the domain with little distortion at moderate $\Re$, and it fixes the level of the pressure ($p=0$ on $\Gout$ in the implementation).
+(\cref{sec:fem}). It lets vortices leave the domain with little distortion at moderate $\Re$, and by itself it fixes the level of the pressure (a constant added to $p$ would exert a force on $\Gout$);
+the steady solver relies on this alone, whereas the time-stepping scheme additionally sets $p=0$ at the outflow vertices (\cref{sec:steady}).
 \end{itemize}
 
 \subsection{Wake physics}\label{sec:wake}
@@ -188,7 +196,7 @@ turbulence-modelling formulations (SUPG/VMS, LES, RANS with $\nu_t$ as an extra 
 
 \subsection{Geometry, inflow, start-up}
 The domain is $\Omega=(0,L)\times(0,H)\setminus\overline{B_R(\vx_c)}$ with $L=2.2$, $H=0.41$, $R=0.05$ (so $D=0.1$) and $\vx_c=(0.2,0.2)$. The disc is \emph{deliberately off-centre}
-(the channel axis is $y=0.205$): the asymmetry triggers shedding without needing a numerical perturbation.
+(the channel axis is $y=0.205$): the asymmetry triggers shedding without needing a numerical perturbation, and it is why the steady flow has a small nonzero lift.
 Boundary parts: $\Gin=\{x=0\}$, $\Gout=\{x=L\}$, $\Gw=\{y=0\}\cup\{y=H\}$, $\Gcyl=\partial B_R$.
 
 The inflow is the parabolic profile of maximum $\Um=\tfrac32\Ubar$,
@@ -210,13 +218,13 @@ The perturbation changes the inflow \emph{shape} but not the flow rate: $y(H-y)$
 \begin{table}[ht]\centering\small
 \begin{tabular}{@{}lllll@{}}\toprule
  & $\Ubar$ & $\nu$ & $\Re$ & time step\\\midrule
-\texttt{steady} (DFG 2D-1) & $0.2$ & $10^{-3}$ & $20$ & $4\!\times\!10^{-3}$ (default of the run script), $T=30$\\
-\texttt{re100} (DFG 2D-2) & $1.0$ & $10^{-3}$ & $100$ & $5\!\times\!10^{-4}$ (level 0), $3.5\!\times\!10^{-4}$ (level 1)\\\midrule
+DFG 2D-1 & $0.2$ & $10^{-3}$ & $20$ & steady solver (prototype: $\Dt=4\!\times\!10^{-3}$, $T=30$)\\
+DFG 2D-2 & $1.0$ & $10^{-3}$ & $100$ & $5$ / $3.5$ / $2.5\!\times\!10^{-4}$ (levels 0 / 1 / 2)\\\midrule
 probe, steady & $0.10$--$0.30$ & $0.75$--$1.5\!\times\!10^{-3}$ & $\approx7$--$40$ & $2.2\!\times\!10^{-3}$, converged to $10^{-7}$\\
 probe, unsteady & $0.75$--$1.25$ & $0.9$--$1.1\!\times\!10^{-3}$ & $\approx68$--$139$ & $3\!\times\!10^{-4}$, $T=10$, window $[6,10]$\\
 probe, stress & as unsteady & as unsteady & & $7\!\times\!10^{-4}$ (deliberately too large)\\\bottomrule
 \end{tabular}
-\caption{The two benchmark cases (\texttt{toy/}) and the parameter boxes of the integration probe (tilt $\tau\in[-0.3,0.3]$ in all probe regimes). ``Level'' is a mesh refinement level (\cref{sec:meshing}).}
+\caption{The two benchmark cases (presets of \texttt{ufe}) and the parameter boxes of the integration probe, which runs on the prototype (tilt $\tau\in[-0.3,0.3]$ in all probe regimes). ``Level'' is a mesh refinement level (\cref{sec:meshing}).}
 \label{tab:regimes}
 \end{table}
 
@@ -226,52 +234,73 @@ probe, stress & as unsteady & as unsteady & & $7\!\times\!10^{-4}$ (deliberately
 \begin{equation}\label{eq:cdcl}
 C_D=\frac{2F_D}{\Ubar^2 D},\qquad C_L=\frac{2F_L}{\Ubar^2 D}.
 \end{equation}
-\item \textbf{Pressure drop} $\Delta p=p(0.15,0.2)-p(0.25,0.2)$ across the cylinder (two point probes, evaluated by barycentric interpolation of the P1 pressure).
+\item \textbf{Pressure drop} $\Delta p=p(\vx_a)-p(\vx_e)$ between the front and rear points of the cylinder, $\vx_a=(0.15,0.2)$, $\vx_e=(0.25,0.2)$. In \texttt{ufe} the mesh has vertices at these two points,
+so $\Delta p$ is a difference of vertex values; any other probe is evaluated through the inverse geometry map (\cref{sec:iso}).
 \item \textbf{Strouhal number.} $\St=fD/\Ubar$, where $f^{-1}$ is the mean spacing of the upward zero-crossings of the mean-removed lift $C_L(t)-\overline{C_L}$ (crossing times are located by linear interpolation).
-\item \textbf{Recirculation length} $L_r$ (steady regime): the distance from the rear of the cylinder to the point on the axis $y=y_c$ where the streamwise velocity $u$ changes sign, found by linear interpolation of the
-P1 vertex field on the mesh. This QoI is mesh-noisy (\cref{sec:bites}).
+\item \textbf{Recirculation length} $L_a=x_r-x_e$ (steady regime): the distance from the rear point $\vx_e$ of the cylinder to the first point $x_r$ on the line $y=y_c$ where the streamwise velocity $u$ changes sign; \texttt{ufe} samples the $\Pk2$ field
+on that line and interpolates linearly between samples (the prototype and the probe, where it is called $L_r$, used the $\Pk1$ vertex field). This QoI is mesh-noisy (\cref{sec:bites}).
 \item \textbf{Fields:} $u,v,p$ and the vorticity $\omega_h$ (\cref{sec:operators}); for the unsteady regime, time-mean and RMS fields, instantaneous fields and a phase-locked cycle (\cref{sec:phase}).
 \end{itemize}
 
-\subsection{Reference values and results}
-Reference values are those quoted in \texttt{toy/README.md} ``from memory of Sch\"afer--Turek (1996)~\cite{schaefer}, to be verified against the paper'' \tbv; the code values are the repository's own results.
+\subsection{The DFG benchmark: definitions, reference values and results}\label{sec:dfg}
+The two regimes are the 2-D cases of the DFG benchmark of Sch\"afer and Turek~\cite{schaefer}, with the following official definitions.
+\textbf{2D-1} ($\Re=20$, steady): $C_D$, $C_L$, $\Delta p$ and $L_a$ as above.
+\textbf{2D-2} ($\Re=100$, periodic): over one period of the limit cycle, the maxima $C_{D,\max}$ and $C_{L,\max}$, the Strouhal number $\St=Df/\Ubar$, and the pressure drop \emph{at one instant},
+$\Delta p(t_0+\tfrac1{2f})$, where $t_0$ is the time of maximal lift (half a period later, i.e.\ near the lift minimum). The prototype compared the \emph{time-mean} $\Delta p$ with ``$\approx2.46$'', a different quantity.
+Sch\"afer and Turek give intervals for the exact values (their Tables~3 and~4); for 2D-1, high-order spectral values of Nabh~\cite{nabh} are listed on the FeatFlow benchmark page~\cite{featflow}.
+Both were checked at the source (reference data in \texttt{src/ufe/cases/dfg\_reference.py}); the values the prototype had quoted from memory ($5.5795$, $0.01062$, $0.11752$) agree with Nabh's to the digits given.
+Maxima are refined by a parabola through the three samples around each discrete maximum, and $f$ comes from the lift zero-crossings as above.
 
 \begin{table}[ht]\centering\small
-\begin{tabular}{@{}lccc@{}}\toprule
-\textbf{Steady, $\Re=20$} (2,936 triangles) & this code & reference\tbv\\\midrule
-$C_D$ & $5.5751$ & $5.5795$\\ $C_L$ & $0.01050$ & $0.01062$\\ $\Delta p$ & $0.11704$ & $0.11752$\\\bottomrule
-\end{tabular}\hspace{1.2em}
-\begin{tabular}{@{}lccc@{}}\toprule
-\textbf{Unsteady, $\Re=100$}, $t\in[4.5,8]$ & level 0 & level 1 & reference band\tbv\\\midrule
-$\St$ & $0.2989$ & $0.3005$ & $0.295$--$0.305$\\ $C_{D,\max}$ & $3.2297$ & $3.2264$ & $3.22$--$3.24$\\
-$C_{L,\max}$ & $1.0269$ & $1.0031$ & $0.99$--$1.01$\\ mean $\Delta p$ & $2.455$ & $2.460$ & $\approx2.46$\\
-triangles / wall time (1 core) & $2{,}936$ / $77$ s & $4{,}811$ / $176$ s & \\\bottomrule
+\begin{tabular}{@{}lrccccr@{}}\toprule
+\textbf{2D-1}, steady solver & cells & $C_D$ & $C_L$ & $\Delta p$ & $L_a$ & wall [s]\\\midrule
+level 0 & 2{,}939 & $5.5781$ & $0.01038^\dagger$ & $0.11739$ & $0.08465$ & 6.5\\
+level 1 & 4{,}812 & $5.5790$ & $0.010534$ & $0.11786^\dagger$ & $0.08464$ & 18.8\\
+level 2 & 8{,}967 & $5.5793$ & $0.010625$ & $0.11747$ & $0.08459$ & 68.3\\\midrule
+interval~\cite{schaefer} & & $[5.57,5.59]$ & $[0.0104,0.0110]$ & $[0.1172,0.1176]$ & $[0.0842,0.0852]$ & \\
+spectral (Nabh~\cite{nabh}) & & $5.57954$ & $0.0106189$ & $0.11752$ & & \\\bottomrule
+\end{tabular}\\[6pt]
+\begin{tabular}{@{}lrccccr@{}}\toprule
+\textbf{2D-2}, IPCS, $t\in[5,8]$ & $\Dt$ & $\St$ & $C_{D,\max}$ & $C_{L,\max}$ & $\Delta p(t_0+\frac1{2f})$ & wall [s]\\\midrule
+level 0 & $5\!\times\!10^{-4}$ & $0.2988$ & $3.2317$ & $1.0299^\dagger$ & $2.4866$ & 106\\
+level 1 & $3.5\!\times\!10^{-4}$ & $0.30037$ & $3.2281$ & $1.0051$ & $2.4918$ & 209\\
+level 2 & $2.5\!\times\!10^{-4}$ & $0.30144$ & $3.2271$ & $0.99013$ & $2.4838$ & 431\\\midrule
+interval~\cite{schaefer} & & $[0.295,0.305]$ & $[3.22,3.24]$ & $[0.99,1.01]$ & $[2.46,2.50]$ & \\\bottomrule
 \end{tabular}
-\caption{Benchmark quantities as reported in \texttt{toy/README.md}. Level 0 slightly overshoots $C_{L,\max}$ (about $2\%$), attributed to the polygonal cylinder (\cref{sec:geomerr}).}
+\caption{DFG benchmark with the isoparametric cylinder on the three mesh levels of \texttt{ufe} (\texttt{docs/verification/DFG\_RESULTS.md}); $^\dagger$: outside the interval. Wall times on one core.}
 \label{tab:bench}
 \end{table}
 
+\textbf{Reading the table.} Level 2 is inside every interval (2D-1 within $0.06\%$ of the spectral values); level 1 misses only $\Delta p$ of 2D-1 ($0.3\%$ high); level 0, the mesh of the UQ campaigns, misses only the lift-type quantities ($\approx2\%$).
+\textbf{The level-0 lift error is spatial resolution, not geometry and not the time step}: replacing straight chords by curved cells changes $C_{L,\max}$ by at most $0.002$ ($1.0281\to1.0299$ at level 0),
+dividing $\Dt$ by four changes it by less than $10^{-4}$, whereas refinement moves it $1.030\to1.005\to0.990$ (towards $0.9859$, the finest value listed on the FeatFlow page, itself just below the 1996 interval).
+The prototype's attribution of this error to the polygonal cylinder, repeated in the first version of this document, was therefore wrong. The curved boundary matters most for the drag (2D-1, level 0: $C_D=5.5743\to5.5781$, reference $5.5795$; \cref{sec:geomerr}),
+and the point value $\Delta p$ moves by about $\pm0.3\%$ with local mesh details at levels 0--1 (a mesh-noise floor, \cref{sec:bites}). Consequence for UQ: lift-type outputs need level 1, or the mesh level becomes a fidelity axis.
+
 \begin{figure}[t]\centering
-\includegraphics[width=\textwidth]{toy2_steady_re20.png}
-\caption{Steady flow at $\Re=20$ (level 0): velocity magnitude with streamlines (symmetric recirculation bubble behind the cylinder), vorticity (two attached shear layers) and pressure (zero at the outflow).}
+\begin{minipage}[t]{0.49\textwidth}\centering
+\includegraphics[width=\linewidth]{toy2_steady_re20.png}
+\caption{Steady flow at $\Re=20$ (prototype, level 0): velocity magnitude with streamlines (symmetric recirculation bubble behind the cylinder), vorticity (two attached shear layers) and pressure (zero at the outflow).}
 \label{fig:steady}
-\end{figure}
-\begin{figure}[t]\centering
-\includegraphics[width=\textwidth]{toy3_vonkarman_re100.png}
-\caption{Shedding flow at $\Re=100$, $t=8$ (level 0): velocity magnitude, vorticity (alternating vortex street) and pressure.}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.49\textwidth}\centering
+\includegraphics[width=\linewidth]{toy3_vonkarman_re100.png}
+\caption{Shedding flow at $\Re=100$, $t=8$ (prototype, level 0): velocity magnitude, vorticity (alternating vortex street) and pressure.}
 \label{fig:street}
+\end{minipage}
 \end{figure}
 \begin{figure}[t]\centering
-\includegraphics[width=\textwidth]{toy4_histories.png}
-\caption{Force and pressure-drop histories at $\Re=100$ (level 0). Start-up transient, exponential growth of the instability from $t\approx2$ (the linear stage of the Hopf bifurcation), then saturation on the limit cycle.}
+\includegraphics[width=0.7\textwidth]{toy4_histories.png}
+\caption{Force and pressure-drop histories at $\Re=100$ (prototype, level 0). Start-up transient, exponential growth of the instability from $t\approx2$ (the linear stage of the Hopf bifurcation), then saturation on the limit cycle.}
 \label{fig:hist}
 \end{figure}
 
 % =====================================================================================================
-\section{Finite elements \tImp\ (curved boundaries \tPlan{S2})}\label{sec:fem}
+\section{Finite elements \tImp}\label{sec:fem}
 \know{A finite-element method replaces the PDE by an integral (\emph{weak}) statement, then looks for the solution in a finite-dimensional space of piecewise polynomials on a mesh of triangles. Everything
 reduces to sparse matrices obtained by integrating products of basis functions. For flow, velocity and pressure must live in \emph{compatible} spaces (the inf--sup condition): we use quadratic velocity
-and linear pressure (Taylor--Hood $\Pk2/\Pk1$). In this code every matrix is computed as $\Qm_1^{\!\top}\Wq\,\Qm_2$ with $\Qm$ ``evaluate at the quadrature points'' matrices.}
+and linear pressure (Taylor--Hood $\Pk2/\Pk1$). In this code every matrix is computed as $\Qm_1^{\!\top}\Wq\,\Qm_2$ with $\Qm$ ``evaluate at the quadrature points'' matrices.
+Triangles touching the cylinder are curved (isoparametric): without this, the straight edges would cap the accuracy of $\Pk2$.}
 
 \subsection{Weak formulation and function spaces}
 $L^2(\Omega)$ is the space of square-integrable functions with inner product $\ip{f}{g}=\int_\Omega fg\,\dd\vx$ (also used for vector fields); $H^1(\Omega)$ is the space of functions in $L^2$ whose first
@@ -310,19 +339,20 @@ pressure without changing anything the velocity can feel, and the computed press
 
 \textbf{Equal-order $\Pk1/\Pk1$ fails}: continuous piecewise-linear pressure and velocity does not satisfy \cref{eq:infsup} (the classical checkerboard-type modes appear), and requires a stabilisation term with a tuning parameter.
 \textbf{Taylor--Hood $\Pk2/\Pk1$}~\cite{taylorhood} (quadratic continuous velocity, linear continuous pressure) satisfies \cref{eq:infsup} on regular meshes (a mild geometric condition on the mesh near the boundary is required; Girault--Raviart, Boffi--Brezzi--Fortin~\cite{girault,bbf}\tbv),
-with no parameter: the quadratic edge midpoints give the velocity enough freedom to control each linear pressure mode. On the level-0 mesh the counts are $n_v=1{,}566$ pressure dofs against $2n_d=12{,}136$ velocity dofs
-(ratio $\approx 7.7$ for the two components together, $\approx3.9$ per component), computed with the toy code (\texttt{checks/code\_consistency.py}). Expected accuracy for smooth solutions: $O(h^3)$ in $L^2$ and $O(h^2)$ in $H^1$ for the velocity, $O(h^2)$ for the pressure\tbv.
+with no parameter: the quadratic edge midpoints give the velocity enough freedom to control each linear pressure mode. On the level-0 mesh the counts are $n_v=1{,}568$ pressure dofs against $2n_d=12{,}150$ velocity dofs
+(ratio $\approx 7.7$ for the two components together, $\approx3.9$ per component; \texttt{checks/code\_consistency.py}). Expected accuracy for smooth solutions: $O(h^3)$ in $L^2$ and $O(h^2)$ in $H^1$ for the velocity, $O(h^2)$ for the pressure~\cite{girault};
+both the orders and a discrete inf--sup constant bounded away from zero are measured in \cref{sec:verif}.
 
 \subsection{Triangulation, reference triangle, bases}\label{sec:bases}
-A triangulation $\Th$ is a set of $\nt$ non-overlapping triangles covering $\Omega$ (up to the polygonal approximation of $\Gcyl$, \cref{sec:geomerr}), meeting only along whole common edges or vertices ($n_v$ vertices, $n_e$ edges, Euler: $n_d=n_v+n_e$).
+A triangulation $\Th$ is a set of $\nt$ non-overlapping cells covering a discrete domain $\Omega_h\approx\Omega$ (\cref{sec:iso,sec:geomerr}), meeting only along whole common edges or vertices ($n_v$ vertices, $n_e$ edges; for $\Pk2$, $n_d=n_v+n_e$).
 
 For a triangle with vertices $\vx_0,\vx_1,\vx_2$ (counter-clockwise), the \textbf{barycentric coordinates} $L_0,L_1,L_2$ are the affine functions with $L_i(\vx_j)=\delta_{ij}$; they satisfy $L_0+L_1+L_2=1$, and a point of the triangle is
-$\vx=\sum_iL_i\vx_i$ with $L_i\ge0$. The \textbf{reference triangle} has vertices $(0,0),(1,0),(0,1)$ and every element is its image under an affine map. Their gradients are constant on each element:
+$\vx=\sum_iL_i\vx_i$ with $L_i\ge0$. The \textbf{reference triangle} $\hat T$ has vertices $(0,0),(1,0),(0,1)$; with coordinates $\bm\xi=(\xi_1,\xi_2)$ its barycentric coordinates are $L_0=1-\xi_1-\xi_2$, $L_1=\xi_1$, $L_2=\xi_2$, and a straight-sided element is its image under an affine map. On such an element the gradients of the $L_i$ are constant:
 with $2A$ the signed double area,
 \begin{equation}\label{eq:gradL}
 \nabla L_0=\frac1{2A}\begin{pmatrix}y_1-y_2\\ x_2-x_1\end{pmatrix},\quad\nabla L_1=\frac1{2A}\begin{pmatrix}y_2-y_0\\ x_0-x_2\end{pmatrix},\quad\nabla L_2=\frac1{2A}\begin{pmatrix}y_0-y_1\\ x_1-x_0\end{pmatrix}\quad\textit{(as implemented)}
 \end{equation}
-(array \texttt{gL} in \texttt{tri\_geometry}).
+(the prototype stores these; \texttt{ufe} obtains the same values from \cref{eq:isoint} with a constant Jacobian).
 
 \textbf{$\Pk1$ basis} (pressure): $\psi_i=L_i$ at the three vertices; the global dofs are the $n_v$ vertex values, and the global function is continuous piecewise linear.
 \textbf{$\Pk2$ basis} (velocity): six functions per triangle, one per vertex and one per edge midpoint,
@@ -336,7 +366,30 @@ where \textbf{local node 3 is the midpoint of the edge $(\vx_1,\vx_2)$, node 4 o
 $\nabla\varphi_3=4(L_2\nabla L_1+L_1\nabla L_2)$ (array \texttt{dphi} stores the coefficients of $\nabla L_0,\nabla L_1,\nabla L_2$). These satisfy the Kronecker property $\varphi_a(\vx_b)=\delta_{ab}$ at the six nodes (checked numerically). The \emph{global} $\Pk2$ numbering is
 $[0,n_v)$ for vertices --- the same indices as the $\Pk1$ dofs --- followed by the $n_e$ edge midpoints; $\Pk1$ functions can therefore be read as the vertex part of a $\Pk2$ vector.
 
-\subsection{Quadrature}
+\subsection{Curved cells: the isoparametric $\Pk2$ geometry map}\label{sec:iso}
+\textbf{Definition.} Each cell $T$ is the image of $\hat T$ under a map built from the $\Pk2$ basis itself (hence \emph{iso}parametric: geometry and velocity have the same degree),
+\begin{equation}\label{eq:isomap}
+\vx(\bm\xi)=\sum_{a=0}^{5}\bm X_a\,\hat\varphi_a(\bm\xi),\qquad J(\bm\xi)=\frac{\partial\vx}{\partial\bm\xi}=\sum_{a=0}^{5}\bm X_a\otimes\nabla_{\!\xi}\hat\varphi_a(\bm\xi),\quad J_{ij}=\pd{x_i}{\xi_j}\quad\textit{(as implemented)},
+\end{equation}
+where $\hat\varphi_a$ are the functions \cref{eq:p2} written in $\bm\xi$ and the \emph{geometry nodes} $\bm X_a$ are the three vertices and three edge nodes of the cell. For a straight edge the edge node is the chord midpoint, the quadratic terms cancel,
+and the map reduces to the affine map $\vx=\bm X_0+J_1\bm\xi$ with constant $J_1=(\bm X_1-\bm X_0\,|\,\bm X_2-\bm X_0)$, $\det J_1=2|T|$. For an edge on $\Gcyl$ the edge node is the chord midpoint $\bm m$ projected radially onto the circle,
+$\bm X_e=\vx_c+R\,(\bm m-\vx_c)/|\bm m-\vx_c|$, which is the midpoint of the arc. The edge becomes the parabola through the two vertices and the arc midpoint: its distance to the circle is $O(h^3)$, against the sagitta $\ell^2/(8R)=O(h^2)$ of a chord of length $\ell$.
+Only cells with an edge on $\Gcyl$ are non-affine (77 of 2,939 at level 0, each with exactly one curved edge); all other cells keep the affine $J_1$, so the straight and curved discretisations are bit-identical away from the cylinder.
+Neighbouring cells share the nodes of their common edge, so the map is continuous across cells: the curved mesh is conforming and covers a domain $\Omega_h$ whose cylinder boundary is piecewise parabolic.
+
+\textbf{Integrals and gradients} follow from the change of variables (with $|\hat T|=\tfrac12$ and the weights $w_q$ normalised to $\sum_qw_q=1$ as in \cref{eq:quad7}):
+\begin{equation}\label{eq:isoint}
+\int_T f\,\dd\vx=\int_{\hat T}f(\vx(\bm\xi))\,|\det J(\bm\xi)|\,\dd\bm\xi\approx\sum_q\tfrac12|\det J(\bm\xi_q)|\,w_q\,f(\vx(\bm\xi_q)),\qquad \nabla\varphi_a=J^{-\top}\nabla_{\!\xi}\hat\varphi_a\ \ \textit{(as impl.)},
+\end{equation}
+with $J$ evaluated at every quadrature point (on an affine cell $\tfrac12|\det J|=|T|$ and \cref{eq:isoint} reduces to the previous formulas). The basis functions are defined by composition, $\varphi_a=\hat\varphi_a\circ\vx^{-1}$: on a curved cell they are no longer polynomials in $\vx$,
+but the space still contains all affine functions of $\vx$ (the coordinates themselves are $\sum_a\bm X_a\hat\varphi_a$), which is what the approximation theory needs~\cite{ciarletraviart}\tbv.
+The $\Pk1$ pressure uses the same map, $\psi_i=L_i\circ\vx^{-1}$ (linear in $\bm\xi$, not in $\vx$); velocity and pressure thus live on the same $\Omega_h$, and the code refuses a pair with different geometry orders.
+A mapped cell must not fold: the code checks $\det J>0$ at all quadrature points and reports a mesh failure otherwise.
+
+\textbf{Point evaluation} (probes, recirculation length) requires the reference coordinates of a physical point $\vx^\star$, i.e.\ solving $\vx(\bm\xi)=\vx^\star$. On a curved cell this is done by Newton's method,
+$\bm\xi_{k+1}=\bm\xi_k-J(\bm\xi_k)^{-1}\bigl(\vx(\bm\xi_k)-\vx^\star\bigr)$, started from the affine inverse; since the map is a small perturbation of an affine one, a few iterations reach round-off. The containing cell is the candidate (from bounding boxes) whose barycentric coordinates are all non-negative.
+
+\subsection{Quadrature}\label{sec:quad}
 Integrals over a triangle are evaluated by a quadrature rule $\int_T f\,\dd\vx\approx|T|\sum_{q=1}^{7}w_q\,f(\vx_q)$, with barycentric points and weights (normalised so that $\sum_qw_q=1$) of the Radon seven-point rule~\cite{radon}
 \begin{equation}\label{eq:quad7}
 \begin{array}{lll}
@@ -349,13 +402,21 @@ It is exact for polynomials of total degree $\le5$ (and not for degree 6; verifi
 the gradient of a $\Pk2$ (a $\Pk1$ function) times a $\Pk2$ test function, so $2+1+2=5$; the mass integrand $\varphi_i\varphi_j$ has degree 4 and the stiffness integrand degree 2. With a lower-degree rule the convective term would be under-integrated,
 which perturbs the energy balance of the nonlinear term.
 
+\textbf{On curved cells the integrands are no longer polynomials.} $J$ is affine in $\bm\xi$ (derivative of a quadratic map), hence so is its adjugate $\operatorname{adj}J=(\det J)\,J^{-1}$, and $\det J$ is quadratic in general. With a single curved edge (the only case here)
+$J=J_1+\bm a\,\bm b(\bm\xi)^{\!\top}$ is a rank-one affine perturbation of $J_1$, so $\det J=\det J_1\,(1+\bm b^{\!\top}J_1^{-1}\bm a)$ is affine. Writing $\nabla\varphi\,\det J=(\operatorname{adj}J)^{\!\top}\nabla_{\!\xi}\hat\varphi$ ($\det J>0$), the reference integrands have degree
+$2+2+1=5$ for the mass, $2+1=3$ for the divergence and gradient forms (both exact with the degree-5 rule), $2+2+1+1=6$ for convection (slightly under-integrated) and are \emph{rational} for the stiffness, $\nabla_{\!\xi}\hat\varphi_i^{\!\top}\operatorname{adj}J\,(\operatorname{adj}J)^{\!\top}\nabla_{\!\xi}\hat\varphi_j/\det J$.
+Classical theory says that the optimal orders survive numerical integration on isoparametric elements if the rule is exact for polynomials of degree $2k-2$ on the reference cell~\cite{ciarletraviart,ciarlet}\tbv, which degree 5 satisfies by far;
+the stiffness entries of curved cells change by $6\times10^{-9}$ (relative) between the degree-5 and a degree-8 rule (\cref{app:consistency}).
+\textbf{Higher-degree rules} are used for error norms in verification (the integrand then contains the exact solution): collapsed Gauss--Jacobi rules obtained from the square by the Duffy map $\xi_1=s$, $\xi_2=t(1-s)$ with Jacobian $1-s$~\cite{duffy}\tbv,
+with $\lfloor d/2\rfloor+1$ Gauss--Jacobi points (weight $1-s$) in $s$ and as many Gauss--Legendre points in $t$, exact to total degree $d$ (degree 8 with 25 points by default).
+
 \subsection{The quadrature-matrix formulation and the discrete operators}\label{sec:operators}
 Let $N_q=7\nt$ be the total number of quadrature points. Define the sparse ``evaluation'' matrices (one row per quadrature point, a handful of nonzeros per row)
 \begin{equation}\label{eq:Qmats}
 (\Phi)_{(t,q),j}=\varphi_j(\vx_{t,q}),\quad(\Phi_x)_{(t,q),j}=\partial_x\varphi_j(\vx_{t,q}),\quad(\Phi_y)_{(t,q),j}=\partial_y\varphi_j(\vx_{t,q})\ \ \in\R^{N_q\times n_d},
 \end{equation}
-and analogously $\Psi,\Psi_x,\Psi_y\in\R^{N_q\times n_v}$ for the $\Pk1$ basis, and the diagonal weight matrix $\Wq=\mathrm{diag}(|T_t|\,w_q)\in\R^{N_q\times N_q}$. Because a bilinear form integrated by quadrature is
-$\sum_{t,q}|T_t|w_q\,f(\vx_{t,q})g(\vx_{t,q})$, every operator is a triple product $\Qm_1^{\!\top}\Wq\,\Qm_2$:
+and analogously $\Psi,\Psi_x,\Psi_y\in\R^{N_q\times n_v}$ for the $\Pk1$ basis, and the diagonal weight matrix $\Wq=\mathrm{diag}\bigl(\tfrac12|\det J_t(\bm\xi_q)|\,w_q\bigr)\in\R^{N_q\times N_q}$ ($=|T_t|w_q$ on affine cells). The derivative matrices hold the
+\emph{physical} gradients \cref{eq:isoint} at each quadrature point. Because a bilinear form integrated by quadrature is $\sum_{t,q}\Wq_{(t,q)}\,f(\vx_{t,q})g(\vx_{t,q})$, every operator is a triple product $\Qm_1^{\!\top}\Wq\,\Qm_2$, curved cells included:
 \begin{equation}\label{eq:operators}
 \begin{aligned}
 \Mm&=\Phi^{\!\top}\Wq\,\Phi, & \Mm_{ij}&=\textstyle\int\varphi_i\varphi_j &&(\Pk2\text{ mass}),\\
@@ -370,14 +431,14 @@ Here $\Dm=(\Dm_x\ \Dm_y)$ acts on a velocity $\bu=(\bu_x,\bu_y)$ as $\Dm\bu=\Dm_
 $(\Dm_x^{\!\top}\bp)_i=\int p_h\,\partial_x\varphi_i$, the weak pressure gradient that appears in \cref{eq:weakmom}.
 
 \textbf{Relation $\Gm\approx-\Dm^{\!\top}$.} Since $(\Gm_x)_{ij}+(\Dm_x)_{ji}=\int\partial_x(\varphi_i\psi_j)\,\dd\vx=\oint\varphi_i\psi_j\,n_x\,\dd s$, the two matrices are negatives of each other except for rows (velocity dofs) on the boundary of $\Omega$:
-$\Gm=-\Dm^{\!\top}+(\text{boundary terms})$. Verified numerically: on interior velocity rows the entries agree to $10^{-17}$, boundary rows differ at the $10^{-2}$ level. In the scheme $\Dm^{\!\top}$ implements the pressure
+$\Gm=-\Dm^{\!\top}+(\text{boundary terms})$. With quadrature this identity survives only if the integrands are integrated exactly, which is the case even on curved cells (degree 3, \cref{sec:quad}). Verified numerically, with and without curved cells: on interior velocity rows the entries agree to $10^{-16}$, boundary rows differ at the $10^{-2}$ level. In the scheme $\Dm^{\!\top}$ implements the pressure
 gradient in the momentum step, whereas $\Gm$ implements the correction $\nabla\varphi$ in the projection step; the difference is meaningful only at the boundary (\cref{sec:ipcs}).
 
 \textbf{Nonlinear term.} The same matrices evaluate the convective term at run time: with $\vu_h$ and its gradients interpolated at the quadrature points ($\bu_x^{(q)}=\Phi\bu_x$, etc.),
 \begin{equation}\label{eq:convect}
 \Nv_c(\bu)=\Phi^{\!\top}\Wq\Bigl[(\Phi\bu_x)\odot(\Phi_x\bu_c)+(\Phi\bu_y)\odot(\Phi_y\bu_c)\Bigr],\qquad c\in\{x,y\},\quad\textit{(as implemented)}
 \end{equation}
-($\odot$: entrywise product), i.e. $(\Nv_c)_i=\int(\vu_h\!\cdot\!\nabla u_{h,c})\varphi_i$. A fused loop over elements (numba) gives the same result up to round-off with less memory traffic (\cref{sec:comp}).
+($\odot$: entrywise product), i.e. $(\Nv_c)_i=\int(\vu_h\!\cdot\!\nabla u_{h,c})\varphi_i$. A fused loop over elements (numba), reading the stored physical gradients at each quadrature point, gives the same result up to round-off with less memory traffic (\cref{sec:comp}).
 
 \textbf{Derived fields.} The vertex vorticity is the lumped $L^2$ projection of $\partial_xv-\partial_yu$:
 \begin{equation}\label{eq:vort}
@@ -386,14 +447,14 @@ gradient in the momentum step, whereas $\Gm$ implements the correction $\nabla\v
 and $\mathbf m_1$ also serves as the quadrature weight vector of the $\Pk1$ fields in the UQ layer (the mass-weighted inner product, \cref{sec:uq}).
 
 \subsection{Boundary conditions in the discrete system}\label{sec:bc}
-Boundary dofs are identified geometrically with a tolerance of $10^{-9}$: vertices on $x=0$, $x=L$, $y=0$, $y=H$, or at distance $R$ from the cylinder centre; edge midpoints come from boundary edges (edges belonging to a single triangle),
-classified by the tags of both endpoints. Then (\texttt{TaylorHood.\_classify\_boundary}):
+Boundary parts are \emph{string tags} on the boundary edges (\texttt{inflow}, \texttt{outflow}, \texttt{wall}, \texttt{cylinder}), assigned when the mesh is built (both end points on a side of the channel, or both at distance $R$ from $\vx_c$, within $10^{-9}$); the tag \texttt{cylinder} also carries the exact circle used by \cref{eq:isomap}.
+A condition given for a tag applies to the vertex and edge dofs of the edges carrying it:
 \begin{itemize}
-\item \textbf{velocity Dirichlet dofs} $B$: vertices and midpoints on the walls, on the cylinder and on the inflow (on the level-0 mesh $|B|=375$ of $n_d=6{,}068$; the outflow dofs are free, except the two outflow corners, which belong to the walls and are no-slip);
-\item \textbf{pressure Dirichlet}: only in the pressure-increment problem of the scheme, $\varphi=0$ at the $\Pk1$ vertices of $\Gout$ (10 vertices at level 0). Since $p^0=0$ and $p^{n+1}=p^n+\varphi$, the pressure at these vertices is exactly zero at all times (checked: $\max|p|=0$ on $\Gout$ after 600 steps).
+\item \textbf{velocity Dirichlet dofs} $B$: inflow, walls and cylinder (on the \texttt{ufe} level-0 mesh $|B|=377$ of $n_d=6{,}075$; the outflow dofs are free, except the two outflow corners, which belong to the walls and are no-slip);
+\item \textbf{pressure Dirichlet}: none in the steady solver (\cref{sec:steady}); in the time-stepping scheme $\varphi=0$ at the $\Pk1$ vertices of $\Gout$ (10 at level 0), or one pinned vertex for enclosed flows. Since $p^0=0$ and $p^{n+1}=p^n+\varphi$, the pressure at the outflow vertices is exactly zero at all times (checked: $\max|p|=0$ on $\Gout$ after 600 steps).
 \end{itemize}
 \textbf{Dirichlet elimination.} With the dofs split into free ($F$) and Dirichlet ($B$) sets, a system $\Am\bu=\mathbf r$ with prescribed $\bu_B=\mathbf g_B$ reduces to $\Am_{FF}\bu_F=\mathbf r_F-\Am_{FB}\mathbf g_B$; only the $F\times F$ block is factorised, and $\Am_{FB}$ is kept for the right-hand side
-(\texttt{A\_fb}). The \emph{natural} boundary integral $\oint(\nu\partial_n\vu-p\vn)\cdot\vv$ is simply never assembled, which is why the free outflow costs nothing.
+The \emph{natural} boundary integral $\oint(\nu\partial_n\vu-p\vn)\cdot\vv$ is simply never assembled, which is why the free outflow costs nothing.
 
 \subsection{The variational (residual) force on the cylinder}\label{sec:force}
 \textbf{Idea.} Let $R_i$ be the residual of the discrete momentum equation tested with the basis function $\varphi_i$ at a velocity dof $i$. For free dofs the scheme makes it vanish (up to the splitting error); at a Dirichlet dof it does not, and
@@ -403,20 +464,31 @@ Testing the momentum equation with $\bm e\,w_h$ and integrating by parts, the we
 \begin{equation}\label{eq:force}
 \vF\;=\;-\sum_{i\in\mathrm{cyl}}\Bigl[\Mm\,\tfrac{\bu^{n+1}-\bu^n}{\Dt}+\Nv(\bu^{n+1})+\nu\Km\,\bu^{n+1}-\Dm^{\!\top}\bp^{n+1}\Bigr]_i\quad\textit{(as implemented)}
 \end{equation}
-(\texttt{Fc = -res.sum(axis=0)} over the cylinder rows, evaluated with the end-of-step state). It needs only the rows of $\Mm,\Km,\Dm^{\!\top}$ belonging to cylinder dofs, and no boundary integral, no normal vector, no stress evaluation.
-\textbf{Why preferred to stress integration:} integrating $\sigma\vn$ over the polygonal boundary requires gradients of the finite-element solution, which are discontinuous and one order less accurate at the wall; the variational form is a functional whose error is typically smaller than that of integrated stresses (a classical observation for residual-based reaction forces\tbv) and it is consistent with the discrete equations. Remarks on this implementation are collected in \cref{app:consistency}.
+(the residual rows of the cylinder dofs, summed, with the end-of-step state; the steady solver uses the steady residual, \cref{eq:steadyforce}). It needs only the rows of $\Mm,\Km,\Dm^{\!\top}$ belonging to cylinder dofs, and no boundary integral, no normal vector, no stress evaluation.
+\textbf{Why preferred to stress integration:} integrating $\sigma\vn$ over the boundary requires gradients of the finite-element solution, which are discontinuous and one order less accurate at the wall; the variational form is a functional whose error is typically smaller than that of integrated stresses (a classical observation for residual-based reaction forces\tbv) and it is consistent with the discrete equations. Remarks on this implementation are collected in \cref{app:consistency}.
 
-\subsection{Geometry error and curved elements \tPlan{S2}}\label{sec:geomerr}
-The mesher places the cylinder vertices exactly on the circle but the triangle edges are straight chords, so the discrete domain is a polygon; edge midpoints of $\Pk2$ are taken as chord midpoints (on level 0 the discrete domain has area $0.8941551$ against $0.8941460$ for the exact one, \texttt{checks/code\_consistency.py}). A $\Pk2$
-velocity could represent a quadratic boundary, so the polygon is the dominant geometry error: this is the ``known limitation'' of the README ($\approx2\%$ on $C_{L,\max}$ at level 0).
-\textbf{Planned fix (S2):} \emph{isoparametric $\Pk2$ boundary elements}. The boundary triangles are mapped from the reference triangle by a quadratic map $\vx(\bm\xi)=\sum_{j=0}^5\hat{\vx}_j\,\varphi_j(\bm\xi)$ in which the edge-midpoint node $\hat{\vx}_j$ on $\Gcyl$ is moved onto the circle; all integrals use the Jacobian
-$J=\partial\vx/\partial\bm\xi$ (so $\int_T f\,\dd\vx=\int_{\hat T}f\,|\det J|\,\dd\bm\xi$ and $\nabla\varphi=J^{-\top}\hat\nabla\hat\varphi$, no longer constant per element), which restores the optimal order. The quadrature-matrix structure of \cref{eq:operators} is unchanged, only the entries of $\Qm$ and $\Wq$ change for the curved elements.
+\subsection{Geometry error: straight chords versus curved cells}\label{sec:geomerr}
+\textbf{Mechanism.} Consider the model problem $-\nabla^2u=f$ in $\Omega$, $u=0$ on $\partial\Omega$ (the analogue of no-slip on the cylinder). With straight chords, the discrete problem lives on the polygon $\Omega_h$ and imposes $u_h=0$ on the chords.
+The exact $u$ vanishes on the arc, so on a chord, at distance up to the sagitta $\delta=O(h^2)$ from it, it takes values of size $|\partial_nu|\,\delta=O(h^2)$: the discrete problem is fed \emph{wrong boundary data of amplitude $O(h^2)$},
+whatever the polynomial degree. This data error has a mean part (the chords lie systematically on one side of the arc, a shift of the boundary by $O(h^2)$), which gives an $O(h^2)$ error in $L^2$, and an oscillating part (one arch per chord, period $h$), which is felt only in a layer
+of thickness $O(h)$ where its gradient is $\delta/h=O(h)$; hence $|e|_{H^1}^2\approx(\delta/h)^2\cdot h\,|\Gcyl|=O(h^3)$. The classical results~\cite{strangfix,ciarletraviart,lenoir}\tbv\ are
+\begin{equation}\label{eq:georates}
+\begin{aligned}&\text{straight chords:} &\norm{u-u_h}_{L^2}&=O(h^2), & |u-u_h|_{H^1}&=O(h^{3/2});\\ &\text{isoparametric }\Pk2\text{:} &\norm{u-u_h}_{L^2}&=O(h^3), & |u-u_h|_{H^1}&=O(h^2).\end{aligned}
+\end{equation}
+For $\Pk1$ the straight chords cost nothing (its orders are $2$ and $1$ anyway); for $\Pk2$ they cap the convergence. With the isoparametric map the parabolic edge is within $O(h^3)$ of the arc, the data error becomes $O(h^3)$, and the same reasoning gives $O(h^3)$ in $L^2$ and $O(h^{5/2})$ for the
+geometric contribution in $H^1$, below the $O(h^2)$ interpolation error: the optimal $\Pk2$ orders are restored. Measured on an annulus: $2.05/1.59$ with chords against $3.03/2.02$ with curved cells (\cref{tab:ladder}).
+
+\textbf{A trap for verification: exact nodal data hide the geometry error.} In a manufactured-solution test one usually imposes the exact values $u(\vx_i)$ at the boundary nodes of the mesh. On a polygonal mesh the discrete problem is then a consistent approximation of the problem posed \emph{on $\Omega_h$} with data $u|_{\partial\Omega_h}$,
+whose solution is the (smooth) exact $u$ itself: the mismatch of the domains is invisible and the straight mesh shows the full $O(h^3)$. The geometry error appears only when the \emph{physical} condition is imposed on the wrong boundary ($u_h=0$ on the chord although $u\neq0$ there), which is exactly the case of no-slip on the cylinder.
+The verification therefore uses an annulus with $u=0$ on both circles and an exact solution that vanishes there (\cref{sec:verif}).
+
+\textbf{In the benchmark} the effect is visible where the boundary itself is the output: the domain area error drops from $8.9\times10^{-6}$ to $7.7\times10^{-10}$ at level 0, and the drag of 2D-1 moves from $5.5743$ to $5.5781$ (reference $5.5795$), while lift-type quantities change by at most $0.002$ (\cref{sec:dfg}).
 
 % =====================================================================================================
-\section{The solver \tImp\ (upgrades \tPlan{S2}, \tPlan{S3})}\label{sec:solver}
+\section{The solvers \tImp\ (Newton \tPlan{S3})}\label{sec:solver}
 \know{After discretising in space, the Navier--Stokes equations become a differential equation for the velocity coupled with an algebraic constraint (index-2 DAE). Solving them monolithically is expensive, so we use a
 \emph{projection method}: advance the velocity ignoring incompressibility, then correct it by a pressure gradient that restores $\nabla\!\cdot\vu=0$. The scheme is semi-explicit (explicit convection, hence a CFL stability limit on $\Dt$)
-and, because all operators are constant, every linear system is factorised once.}
+and, because all operators are constant, every linear system is factorised once. Steady states are computed directly by a coupled (velocity--pressure) solver with a fixed-point (Picard--Oseen) iteration on the convection.}
 
 \subsection{Method of lines: the semi-discrete system as an index-2 DAE}
 Discretising in space with the spaces of \cref{sec:fem} and keeping time continuous (the \emph{method of lines}) gives, for the velocity dofs $\bu(t)$ and pressure dofs $\bp(t)$ (Dirichlet values eliminated),
@@ -457,7 +529,7 @@ $\partial_n\varphi=0$ there; on $\Gout$ the pressure level is fixed, $\varphi=0$
 &\textbf{(3) projection:}&\Mm(\bu^{n+1}-\bu^*)&=-\Dt\,\Gm\,\bm\varphi, &&\bp^{n+1}=\bp^n+\bm\varphi,\label{eq:ipcs3}
 \end{align}
 with $\Nv_{\mathrm{AB2}}=\tfrac32\Nv(\bu^n)-\tfrac12\Nv(\bu^{n-1})$ (a forward-Euler step is used for the very first step, when $\bu^{n-1}$ does not exist), and the Dirichlet dofs are not modified in step (3).
-Signs and operator placement checked against \texttt{ns.py}: $\Dm^{\!\top}\bp^n$ is the weak form of $-\nabla p^n$ moved to the right of the momentum equation (\cref{eq:weakmom}: $-\ip{p}{\nabla\!\cdot\vv}$ on the left), the left matrix is $\Am=\Mm/\Dt+\tfrac\nu2\Km$ and
+Signs and operator placement checked against \texttt{toy/ns.py} and \texttt{ufe}: $\Dm^{\!\top}\bp^n$ is the weak form of $-\nabla p^n$ moved to the right of the momentum equation (\cref{eq:weakmom}: $-\ip{p}{\nabla\!\cdot\vv}$ on the left), the left matrix is $\Am=\Mm/\Dt+\tfrac\nu2\Km$ and
 the right one $\Mm/\Dt-\tfrac\nu2\Km$; $\Kp\bm\varphi=-\Dm\bu^*/\Dt$ is the weak form of $\nabla^2\varphi=\nabla\!\cdot\vu^*/\Dt$; and $(\Gm\bm\varphi)_{x,i}=\int\varphi_i\,\partial_x\varphi_h$ implements $\ip{\nabla\varphi_h}{\vv}$ in \cref{eq:ipcs3}.
 
 \textbf{Remark (approximate projection).} \cref{eq:ipcs2} uses the $\Pk1$ stiffness matrix $\Kp$ (the Laplacian) and not the exact Schur complement $\Dm\Mm^{-1}\Dm^{\!\top}$ that would make $\Dm\bu^{n+1}=\mathbf0$ hold to machine precision after step (3). The velocity at the end of a step is therefore \emph{discretely} divergence-free only up
@@ -474,27 +546,51 @@ with $C=O(1)$ depending on the scheme: information must not travel more than abo
 (and indistinguishable from $3\!\times\!10^{-4}$). The stress campaign of the probe ($\Dt=7\!\times\!10^{-4}$) separated 16 stable from 16 blown-up runs cleanly at $\Ubar\approx1.0$ independently of $\nu$ (explicit convection: viscosity does not matter), and the probe reports the one-line criterion
 $\Dt\,U\lesssim10^{-3}$. Reading $U$ as the peak inflow speed $\Um=1.5\Ubar$ reconciles all these observations (critical $\Dt\,\Um$ between $7.5\!\times\!10^{-4}$ and $1.05\!\times\!10^{-3}$), i.e.\ a Courant number of order $0.2$--$0.3$ based on the smallest element size (an interpretation made here, not stated in the repository).
 Because the maximum velocity and $h_{\min}$ vary across the parameter box, the planned rule is ``$\Dt$ from the worst-case corner, with margin''.
-Upgrades that lift or relax the limit: BDF2/EXT2 with implicit treatment of part of the convection, or OIFS (\cref{sec:upgrades}).
+Upgrades that lift or relax the limit: BDF2/EXT2 with implicit treatment of part of the convection, or OIFS (\cref{sec:upgrades}). Since S1 a blow-up is reported as a status (\texttt{CFL\_BLOWUP}, with time and step) rather than as NaN fields (\cref{sec:comp}).
 
-\subsection{Splitting error, the pressure boundary layer, and the rotational form \tPlan{S2/S3}}\label{sec:splitting}
-The factorisation of one coupled step into (1)--(3) introduces a \emph{splitting error}. Writing the exact discrete elimination, the projection step imposes $\partial_n\varphi=0$ on $\GD$, but the exact pressure increment does not satisfy this condition: $\partial_np\neq0$ at a wall in general
-(it balances the viscous term). The incompatibility produces an artificial \emph{numerical boundary layer} in the pressure of thickness $O(\sqrt{\nu\Dt})$, which pollutes the pressure at the wall --- precisely where the force on the cylinder is computed ---
-and limits the pressure accuracy of the non-rotational incremental scheme to first order in $\Dt$ in the $H^1$ norm\tbv (Guermond--Minev--Shen 2006~\cite{gms}).
-\textbf{Planned: rotational form (S2/S3).} Replace the pressure update by
+\subsection{Splitting error, observed temporal orders, rotational form \tPlan{on demand}}\label{sec:splitting}
+The factorisation of one coupled step into (1)--(3) introduces a \emph{splitting error}. The projection step imposes $\partial_n\varphi=0$ on $\GD$, but the exact pressure increment does not satisfy this condition: $\partial_np\neq0$ at a wall in general
+(it balances the viscous term). The incompatibility produces an artificial \emph{numerical boundary layer} in the pressure of thickness $O(\sqrt{\nu\Dt})$, which pollutes the pressure at the wall --- precisely where the force on the cylinder is computed.
+For this standard (non-rotational) incremental scheme the known error estimates are second order in $\Dt$ for the velocity in $L^2$ but only first order for the pressure in $L^2$ (and for the velocity in $H^1$)~\cite{gms}\tbv.
+\textbf{Observed} on the Taylor--Green vortex (\cref{sec:verif}): temporal orders $2.00$ for the velocity and $1.01$ for the pressure, exactly this behaviour. For the benchmark quantities the effect is small at the time steps used: dividing $\Dt$ by four changes $C_{L,\max}$ by less than $10^{-4}$ (\cref{sec:dfg}).
+\textbf{Rotational form (kept in reserve).} Replace the pressure update by
 \begin{equation}\label{eq:rot}
 p^{n+1}=p^n+\varphi-\nu\,\nabla\!\cdot\vu^*,
 \end{equation}
-which adds the missing viscous contribution to the boundary condition for $p$ and removes most of the boundary layer, at the cost of one extra (cheap) operator application; the matrices stay constant. In the current code $p^{n+1}=p^n+\varphi$ (non-rotational).
+which adds the missing viscous contribution to the boundary condition for $p$, removes most of the boundary layer and raises the pressure order to about $3/2$\tbv, at the cost of one extra (cheap) operator application; the matrices stay constant. The code keeps $p^{n+1}=p^n+\varphi$; the plan adopts \cref{eq:rot} only if pressure-based outputs require it.
 
-\subsection{Steady states: marching in time versus Newton \tPlan{S3}; further time-integration upgrades \tPlan{S2/S3}}\label{sec:upgrades}
-\textbf{Current practice.} A steady state ($\Re=20$) is obtained by time marching to convergence (in the probe: successive differences below a tolerance, with a false \texttt{NO\_CONVERGENCE} caught once by a too-tight tolerance). Marching is simple but slow
-(many steps, $T=30$--$40$) and gives no derivative information.
-\textbf{Planned: Newton's method (S3).} Write the steady equations as $\mathbf R(\mathbf x)=\mathbf 0$ with $\mathbf x=(\bu,\bp)$, $\mathbf R=\bigl(\Nv(\bu)+\nu\Km\bu-\Dm^{\!\top}\bp,\ \Dm\bu\bigr)$, and iterate
-\begin{equation}\label{eq:newton}
-J(\mathbf x_k)\,\delta\mathbf x=-\mathbf R(\mathbf x_k),\quad\mathbf x_{k+1}=\mathbf x_k+\delta\mathbf x,\qquad J=\begin{pmatrix}\nu\Km+\partial_{\bu}\Nv&-\Dm^{\!\top}\\ \Dm&0\end{pmatrix},
+\subsection{Steady states: the coupled Picard--Oseen solver}\label{sec:steady}
+Steady flows ($\Re=20$, and the steady rungs of the verification) are no longer obtained by marching in time to convergence (slow, $T=30$--$40$, and blind to derivatives) but by solving the steady equations directly:
+find $(\vu_h,p_h)$ with $\vu_h=\vg$ on $\GD$ and
+$\nu\ip{\nabla\vu_h}{\nabla\vv}+\ip{(\vu_h\!\cdot\!\nabla)\vu_h}{\vv}-\ip{p_h}{\nabla\!\cdot\vv}=\ip{\vf}{\vv}$, $-\ip{q}{\nabla\!\cdot\vu_h}=0$ for all test functions.
+The convection is linearised by freezing the transporting velocity at the previous iterate, $\vw=\vu_h^k$ (\emph{Picard} or \emph{Oseen} iteration), which gives at each iteration the coupled saddle-point system
+\begin{equation}\label{eq:steady}
+\begin{pmatrix}\nu\Km+\mathsf C(\vw)&0&-\Dm_x^{\!\top}\\ 0&\nu\Km+\mathsf C(\vw)&-\Dm_y^{\!\top}\\ -\Dm_x&-\Dm_y&0\end{pmatrix}\!\begin{pmatrix}\bu_x^{k+1}\\ \bu_y^{k+1}\\ \bp^{k+1}\end{pmatrix}=\begin{pmatrix}\mathbf f_x\\ \mathbf f_y\\ \mathbf 0\end{pmatrix},\qquad
+\mathsf C(\vw)_{ij}=\int(\vw_h\!\cdot\!\nabla\varphi_j)\,\varphi_i\quad\textit{(as implemented)},
 \end{equation}
-with quadratic convergence near the solution; $J$ is a saddle-point matrix of the type of \cref{eq:saddle} and the same Jacobian gives sensitivities (derivatives with respect to parameters through the implicit-function theorem) and, later, the linear stability eigenproblem at the Hopf point. This makes the steady map parameter~$\to$~field smooth and cheap, hence the first UQ slice.
-\textbf{Other upgrades (one paragraph each).} \emph{BDF2--EXT2:} replace CN/AB2 by the backward-differentiation formula $\frac{3\bu^{n+1}-4\bu^n+\bu^{n-1}}{2\Dt}$ for the time derivative and the extrapolation $2\Nv(\bu^n)-\Nv(\bu^{n-1})$ for the convection --- second-order with better damping of high frequencies than CN and a well-studied stability region.
+i.e.\ $\mathsf C(\vw)=\Phi^{\!\top}\Wq\,\mathrm{diag}(\Phi\mathbf w_x)\,\Phi_x+\Phi^{\!\top}\Wq\,\mathrm{diag}(\Phi\mathbf w_y)\,\Phi_y$, with $\mathsf C(\vu)\bu_c=\Nv_c(\bu)$ of \cref{eq:convect}. This is \cref{eq:saddle} with $\Am=\nu\Km+\mathsf C(\vw)$ (block-diagonal over the two components); the sign of the last row makes the Stokes matrix ($\mathsf C=0$) symmetric.
+Dirichlet values are eliminated as in \cref{sec:bc}; the matrix changes with $\vw$, so every iteration builds and factorises it anew (sparse LU, $2n_d+n_v=13{,}718$ unknowns at level 0). The first iterate is the Stokes solution, and the iteration stops when $\max|\bu^{k+1}-\bu^k|/\max|\bu^{k+1}|$ is below a tolerance.
+Picard iteration is a fixed-point iteration: it converges \emph{linearly}, globally when the data are small enough compared to $\nu^2$ (the classical uniqueness condition for steady Navier--Stokes~\cite{girault}\tbv), i.e.\ at moderate $\Re$: 27 iterations to $10^{-12}$ for Kovasznay flow at $\Re=40$; 2D-1 converges on all levels (6.5 s at level 0).
+
+\textbf{Pressure level without a pressure condition.} With the do-nothing outflow no pressure condition is needed: adding a constant $c$ to $p_h$ adds $c\int\nabla\!\cdot\vv=c\oint\vv\!\cdot\!\vn$ to the momentum equation, nonzero for test functions free on $\Gout$; in matrix terms $(\Dm_x^{\!\top}\mathbf 1)_i=\oint\varphi_in_x\,\dd s\neq0$ for the free outflow dofs, so the constant is not in the kernel and \cref{eq:steady} is non-singular.
+For \emph{enclosed} flows (velocity prescribed on the whole boundary, as in the manufactured solutions) $\Dm^{\!\top}\mathbf 1$ vanishes on all free rows, the pressure is defined up to a constant, one pressure dof is pinned and errors are measured after removing the mean.
+\textbf{Contrast with IPCS:} there $p=0$ is imposed at the outflow vertices as part of the splitting (the pressure-increment Poisson problem needs a Dirichlet part); this is an \emph{additional} condition, under which the traction condition reduces to $\nu\partial_n\vu=\bm0$ at those vertices (\cref{app:consistency}). The two solvers therefore solve slightly different outflow problems; the difference has not been quantified separately.
+
+\textbf{Steady variational force.} The force on the cylinder is the reaction of the discrete steady equations, by the argument of \cref{sec:force} without the time derivative:
+\begin{equation}\label{eq:steadyforce}
+\vF=-\sum_{i\in\mathrm{cyl}}\bigl[\nu\Km\bu+\mathsf C(\vu)\bu-\Dm^{\!\top}\bp-\mathbf f\bigr]_i\quad\textit{(as implemented)},
+\end{equation}
+evaluated at the converged state, where it is the exact reaction of the discrete problem (unlike its IPCS counterpart, \cref{app:consistency}).
+
+\textbf{Newton's method \tPlan{S3}.} Linearising $(\vu\!\cdot\!\nabla)\vu$ around $\vw$ gives $(\vw\!\cdot\!\nabla)\vu+(\vu\!\cdot\!\nabla)\vw-(\vw\!\cdot\!\nabla)\vw$; Picard keeps the first term only, Newton keeps both. With $\mathbf R(\mathbf x)$ the residual of the steady system for $\mathbf x=(\bu,\bp)$, Newton iterates
+\begin{equation}\label{eq:newton}
+\mathcal J(\mathbf x_k)\,\delta\mathbf x=-\mathbf R(\mathbf x_k),\ \ \mathbf x_{k+1}=\mathbf x_k+\delta\mathbf x,\quad \mathcal J=\begin{pmatrix}\nu\Km+\mathsf C(\vw)+\mathsf C'(\vw)&-\Dm^{\!\top}\\ -\Dm&0\end{pmatrix},\ \ \mathsf C'(\vw)^{cd}_{ij}=\int\varphi_j\,\partial_dw_c\,\varphi_i,
+\end{equation}
+where the new block $\mathsf C'$, the matrix of $(\delta\vu\!\cdot\!\nabla)\vw$, couples the two velocity components. Convergence is quadratic near the solution but needs a good initial guess (a few Picard steps or continuation in $\Re$). The same Jacobian gives parameter sensitivities (implicit-function theorem) and, later, the linear stability eigenproblem at the Hopf point,
+making the steady map parameter~$\to$~field smooth and cheap: the first UQ slice.
+
+\subsection{Time-integration upgrades \tPlan{on demand}}\label{sec:upgrades}
+\emph{BDF2--EXT2:} replace CN/AB2 by the backward-differentiation formula $\frac{3\bu^{n+1}-4\bu^n+\bu^{n-1}}{2\Dt}$ for the time derivative and the extrapolation $2\Nv(\bu^n)-\Nv(\bu^{n-1})$ for the convection --- second-order with better damping of high frequencies than CN and a well-studied stability region.
 \emph{OIFS/semi-Lagrangian:} treat convection by integrating along characteristics with small explicit sub-steps $\Dt_s=\Dt/m$ inside one time step: the allowed $\Dt$ is then limited by accuracy rather than by the CFL number, which would turn the stress-campaign failures into controllable runs.
 
 \subsection{Linear algebra}\label{sec:linalg}
@@ -518,23 +614,55 @@ tri. & $\Pk2$ dofs & fact.\ [s] & nnz$(L{+}U)$ [M] & 2-rhs solve [ms] & step pro
 the factorisation time as $n^{1.5}$ over the whole range, in line with the 2-D theory.}
 \label{tab:serial}
 \end{table}
-Over a whole run the factorisation (0.24 s at $4\times10^4$ scalar dofs, \texttt{PLAN.md}) is negligible: the cost is $\text{(number of steps)}\times\text{(back-solve + mat-vec time)}$. On the level-0 benchmark mesh a step takes $4.8$ ms (level 1: $7.7$ ms). For the 2-D pressure Poisson problem the direct back-solve beats an
+The steady solver, in contrast, re-factorises the coupled matrix \cref{eq:steady} at every Picard iteration (a few tens of factorisations per solve). Over a whole time-dependent run the factorisation (0.24 s at $4\times10^4$ scalar dofs, \texttt{PLAN.md}) is negligible: the cost is $\text{(number of steps)}\times\text{(back-solve + mat-vec time)}$. On the level-0 benchmark mesh a step takes $4.8$ ms (level 1: $7.7$ ms). For the 2-D pressure Poisson problem the direct back-solve beats an
 AMG-preconditioned conjugate gradient by about $15\times$ (panel C of \cref{fig:cost}), another reason for staying with direct solvers in 2-D.
 
-\textbf{Memory-bound in parallel.} A step streams about $38$ MB of factors and matrices from memory (profile in \texttt{PLAN.md}: the three LU back-solves account for $\approx42\%$ of the time, the convective term for $\approx29\%$), far more than the L2 (22 MB) and L3 (18 MB) caches of the 14-core workstation used for the measurement.
-Independent samples run as independent processes, and their aggregate throughput saturates at about 7 workers (level 0: $\approx1{,}290$ steps/s $\approx6{,}800$ runs/day; level 1: $\approx700$ steps/s $\approx2{,}500$ runs/day), the remaining cores adding nothing: the solver is limited by memory bandwidth, not by arithmetic (\cref{sec:comp}).
+\textbf{Memory-bound in parallel:} a step streams about $38$ MB of factors and matrices (the three LU back-solves take $\approx42\%$ of its time, the convective term $\approx29\%$; \texttt{PLAN.md}), far more than the caches, so the throughput of independent samples saturates (\cref{sec:comp}).
 
-\subsection{Verification}\label{sec:verif}
-Verification asks whether the equations are solved correctly; validation (not done here) whether the right equations are solved.
-\begin{itemize}
-\item \textbf{Method of manufactured solutions (MMS).} Choose an exact solution, derive the source term, solve, and compare. For the $\Pk2$ Poisson problem $-\nabla^2u=f$ with $u=\sin(\pi x)\sin(2\pi y)$ on the unit square with a jittered mesh, the $L^2$ error converges with order $3.0$ (\cref{fig:mms}), as expected for $\Pk2$ ($O(h^3)$).
-\item \textbf{Benchmark comparison.} The DFG 2D-1 and 2D-2 benchmark values are reproduced within the quoted bands on two mesh levels (\cref{tab:bench}), at the caveat that reference values are written from memory\tbv.
-\item \textbf{Planned verification ladder \tPlan{S2}.} Stokes with an exact solution (inf--sup check, pressure convergence), Kovasznay flow~\cite{kovasznay} (exact steady Navier--Stokes solution at $\Re=40$), Taylor--Green vortex (time-order of the scheme), lid-driven cavity against Ghia et al.~\cite{ghia}\tbv, then a mesh-convergence study of $\St$, $C_D$, $C_L$ at levels 0, 1, 2, and a regression suite on reference QoIs with tolerances. Each rung catches a different class of errors (assembly, spaces, time scheme, boundary treatment, geometry).
-\end{itemize}
+\subsection{Verification ladder}\label{sec:verif}
+Verification asks whether the equations are solved correctly; validation (not done here) whether the right equations are solved. Each rung below has an exact or manufactured solution (the source term $\vf$ is obtained by inserting it in the equations) and catches one class of errors.
+The observed order between two refinements is $\log(e_i/e_{i+1})/\log(h_i/h_{i+1})$ with $h$ the largest cell edge; for $\Pk{k}$ the expected orders are $k+1$ in $L^2$ and $k$ in $H^1$, for Taylor--Hood $3$ and $2$ for the velocity and $2$ for the pressure in $L^2$.
+\begin{enumerate}[leftmargin=1.4em]
+\item \textbf{Poisson, unit square, jittered mesh} (bases, assembly, quadrature): $u=\sin\pi x\cos\pi y+\tfrac12xy$, $f=-\nabla^2u=2\pi^2\sin\pi x\cos\pi y$, exact Dirichlet data.
+\item \textbf{Poisson, annulus $\tfrac12\le r\le1$} (geometry, \cref{sec:geomerr}): $u=(r^2-\tfrac14)(1-r^2)(1+\tfrac x2)$, with the physical condition $u=0$ on both circles, straight chords versus isoparametric cells.
+\item \textbf{Stokes, Taylor--Hood} ($\nu=1$, jittered unit square; spaces, saddle point, signs): $\vu=\nabla^\perp\psi=(\partial_y\psi,-\partial_x\psi)$ with $\psi=\sin\pi x\sin\pi y$, i.e.\ $\vu=\pi(\sin\pi x\cos\pi y,\,-\cos\pi x\sin\pi y)$, divergence-free by construction; $p=\cos\pi x\sin\pi y$;
+$\vf=-\nabla^2\vu+\nabla p=2\pi^2\vu+\nabla p$; velocity prescribed on the whole boundary, one pressure dof pinned.
+\item \textbf{Discrete inf--sup constant.} For a pressure $q_h$, the supremum in \cref{eq:infsup} (with the $H^1$ seminorm) is the dual norm of $\vv\mapsto\ip{q_h}{\nabla\!\cdot\vv_h}$, namely $\sqrt{\mathbf q^{\!\top}\Dm\Am^{-1}\Dm^{\!\top}\mathbf q}$ with $\Am$ the vector-Laplacian matrix (homogeneous Dirichlet velocity). Hence
+\begin{equation}\label{eq:betah}
+\beta_h^2=\min_{\mathbf q\perp\mathbf 1}\frac{\mathbf q^{\!\top}\Dm\Am^{-1}\Dm^{\!\top}\mathbf q}{\mathbf q^{\!\top}\Mm_p\mathbf q}=\lambda_2\bigl(\Dm\Am^{-1}\Dm^{\!\top},\Mm_p\bigr),
+\end{equation}
+the smallest non-zero generalised eigenvalue against the pressure mass $\Mm_p$ ($\lambda_1=0$ is the constant pressure of an enclosed flow). Stability means $\beta_h$ bounded away from zero as $h\to0$.
+\item \textbf{Kovasznay flow}~\cite{kovasznay} (convection, Picard solver): an exact steady Navier--Stokes solution with $\vf=\bm0$; on $[-\tfrac12,1]\times[-\tfrac12,\tfrac32]$, $\nu=1/40$ ($\Re=40$), $\lambda=\frac1{2\nu}-\sqrt{\frac1{4\nu^2}+4\pi^2}$,
+\begin{equation}\label{eq:kovasznay}
+u=1-e^{\lambda x}\cos2\pi y,\qquad v=\tfrac{\lambda}{2\pi}e^{\lambda x}\sin2\pi y,\qquad p=\tfrac12\bigl(1-e^{2\lambda x}\bigr).
+\end{equation}
+\item \textbf{Taylor--Green vortex}~\cite{taylorgreen} (time scheme): on the unit square, $\nu=0.01$, $F(t)=e^{-2\pi^2\nu t}$,
+\begin{equation}\label{eq:tg}
+\vu=F(t)\,(-\cos\pi x\sin\pi y,\ \sin\pi x\cos\pi y),\qquad p=-\tfrac14(\cos2\pi x+\cos2\pi y)\,F(t)^2,
+\end{equation}
+an exact unsteady solution in which the convective term is a pure gradient balanced by the pressure; IPCS with time-dependent Dirichlet data, pinned pressure, fixed $16\times16$ $\Pk2$ mesh, $T=0.5$.
+\textbf{Isolating the temporal error.} On a fixed mesh the error against the exact solution is $e(\Dt)\approx e_h+C\Dt^r$ and saturates at the spatial part $e_h$ (here $4.06\times10^{-4}$ for the velocity, which hides the temporal error entirely).
+The difference of two runs on the \emph{same} mesh, $\norm{\vu_{\Dt}-\vu_{\Dt/2}}\approx C(1-2^{-r})\Dt^r$, cancels $e_h$ and exposes $r$ (self-convergence).
+\end{enumerate}
+\begin{table}[ht]\centering\small
+\begin{tabular}{@{}llcc@{}}\toprule
+rung & quantity & expected & observed (last refinement)\\\midrule
+Poisson square, $\Pk1$ / $\Pk2$ & $L^2$ / $H^1$ & $2/1$ ; $3/2$ & $2.04/1.02$ ; $3.04/2.03$\\
+Poisson annulus, $\Pk2$, straight chords & $L^2$ / $H^1$ & $2/1.5$ \cref{eq:georates} & $2.05/1.59$\\
+Poisson annulus, $\Pk2$, isoparametric & $L^2$ / $H^1$ & $3/2$ & $3.03/2.02$\\
+Stokes, Taylor--Hood & $\vu$ $L^2$ / $\vu$ $H^1$ / $p$ $L^2$ & $3/2/2$ & $2.99/2.01/2.31$\\
+inf--sup \cref{eq:betah}, $n=4\ldots16$ & $\beta_h$ & bounded & TH: $0.446\to0.441$; $\Pk1/\Pk1$: $0$\\
+Kovasznay, $\Re=40$ (27 Picard it.) & $\vu$ $L^2$ / $\vu$ $H^1$ / $p$ $L^2$ & $3/2/2$ & $3.03/2.03/2.06$\\
+Taylor--Green, IPCS & $\Dt$-order of $\vu$ / $p$ & $2/1$ (\cref{sec:splitting}) & $2.00/1.01$\\\bottomrule
+\end{tabular}
+\caption{Verification ladder: observed orders (\texttt{docs/verification/S2\_VERIFICATION.md}; the tests assert them). For $\Pk1/\Pk1$ the spurious pressure modes lie exactly in the kernel of $\Dm^{\!\top}$, so $\beta_h=0$ to round-off.}
+\label{tab:ladder}
+\end{table}
+All rungs give the theoretical orders; the Stokes pressure converges slightly faster than $h^2$ on these meshes. On top of the ladder come the DFG benchmark on three mesh levels (\cref{sec:dfg}) and the regression of \texttt{ufe} against the prototype (identical operators and force histories on the prototype's mesh).
 \begin{figure}[t]\centering
-\includegraphics[width=\textwidth]{fig3_mesh_mms.png}
-\caption{Left: a $\Pk2$ triangle mesh with vertices (blue) and edge-midpoint dofs (orange). Right: $\Pk2$ Poisson manufactured-solution test, $L^2$ error versus $h$, measured slope $3$.}
-\label{fig:mms}
+\includegraphics[width=\textwidth]{s2_convergence.png}
+\caption{Verification ladder. From left: Poisson $L^2$ errors (straight-chord annulus with slope 2, isoparametric annulus with slope 3); Stokes (solid) and Kovasznay (dashed) errors; discrete inf--sup constant, Taylor--Hood versus $\Pk1/\Pk1$ (zero drawn at $10^{-16}$); Taylor--Green temporal self-convergence of IPCS (velocity slope 2, pressure slope 1).}
+\label{fig:ladder}
 \end{figure}
 
 % =====================================================================================================
@@ -544,8 +672,8 @@ but the mesh \emph{topology} (number of vertices, connectivity) changes whenever
 deformed, planned as harmonic-extension morphing.}
 
 \begin{figure}[t]\centering
-\includegraphics[width=0.92\textwidth]{toy1_mesh.png}
-\caption{Level-0 mesh: 2,936 triangles and 1,566 vertices; refinement toward the cylinder wall and in the wake corridor; zooms show the polygonal (straight-chord) cylinder boundary.}
+\includegraphics[width=0.7\textwidth]{toy1_mesh.png}
+\caption{Prototype level-0 mesh: 2,936 triangles and 1,566 vertices; refinement toward the cylinder wall and in the wake corridor; zooms show the straight-chord cylinder boundary (\texttt{ufe} curves the 77 cells along it, \cref{sec:iso}).}
 \label{fig:mesh}
 \end{figure}
 
@@ -556,7 +684,7 @@ Point density is prescribed by a \textbf{size function} $h(\vx)$, the desired lo
 h(\vx)=\min\bigl(h_1,\,h_2,\,h_{\max}\bigr),\quad h_1=h_{\mathrm{cyl}}+g\,d_{\mathrm{cyl}}^+,\quad h_2=h_{\mathrm{wake}}+g_w\,d_{\mathrm{wake}}(\vx),
 \end{equation}
 with $d_{\mathrm{cyl}}^+=\max(d_{\mathrm{cyl}},0)$, $d_{\mathrm{wake}}$ the distance to the segment from the cylinder centre downstream over a length $1.7$, and defaults $h_{\mathrm{cyl}}=0.004$, $g=0.25$, $h_{\mathrm{wake}}=0.014$, $g_w=0.22$, $h_{\max}=0.045$
-(level 1 uses $0.003,0.2,0.010,0.18,0.040$). Algorithm (\texttt{distmesh}):
+(level 1 uses $0.003,0.2,0.010,0.18,0.040$; level 2, added for verification, $0.002,0.15,0.007,0.15,0.030$). Algorithm (\texttt{distmesh}):
 \begin{enumerate}
 \item Start from a hexagonal point lattice of spacing $h_0=h(\text{cylinder wall})$, keep points with $\mathrm{sdf}<\varepsilon$, and thin them with probability $\propto1/h^2$ (so the initial density already follows the size function; the thinning uses a seeded random number generator); the four channel corners are fixed.
 \item Delaunay-triangulate the points, discard triangles whose centroid lies outside $\Omega$; the edges (``bars'') of this triangulation play the role of springs.
@@ -565,6 +693,7 @@ with $d_{\mathrm{cyl}}^+=\max(d_{\mathrm{cyl}},0)$, $d_{\mathrm{wake}}$ the dist
 \item Re-triangulate only when points moved by more than $0.1\,h_0$; stop when the largest move is below $2\times10^{-3}h_0$ (at most 600 iterations); finally snap points within $0.3h$ of the channel sides to the sides and within $0.3h$ of the circle onto the circle, and triangulate a last time.
 \end{enumerate}
 The equilibrium of the springs spreads points so that triangles are close to equilateral; the quality measure is the \textbf{minimum interior angle} of the triangles ($34^\circ$ at level 0, according to the README). Poor angles degrade the conditioning of $\Km$ and the accuracy of $\Pk2$ interpolation.
+In \texttt{ufe} the mesher is unchanged except for optional extra fixed points, used to place vertices at the two pressure probes; the levels have $2{,}939$, $4{,}812$ and $8{,}967$ cells. Meshes are deterministic (seeded) but depend on the Delaunay library, so they are saved with each run and identified by a hash of their content.
 
 \subsection{Why topology changes with the geometry, and why it matters}\label{sec:topology}
 The final point set is the equilibrium of a nonlinear system and the triangulation is its Delaunay graph; a small change of the cylinder radius or position changes which points are projected where, which triangles are kept, and, in general, the number of
@@ -591,7 +720,7 @@ samples is affordable, but parallel throughput saturates well below the number o
 workers share a machine (about $1.1$ GB per worker at 14 workers of a 16 GB machine; the COLAMD ordering factorises $2$--$8\times$ faster than the MMD($A^{\!\top}\!+A$) ordering, which halves the memory). Panel C: direct back-solve versus AMG for the pressure problem.
 
 \begin{figure}[t]\centering
-\includegraphics[width=\textwidth]{fig1_cost_anatomy.png}
+\includegraphics[width=0.78\textwidth]{fig1_cost_anatomy.png}
 \caption{Micro-benchmark of an IPCS-type step on $\Pk2/\Pk1$ meshes (SuperLU, one thread per worker), from \texttt{bench/}. (A) factorise once, then every step is cheap; (B) LU memory against the per-worker budget; (C) direct pressure solve against AMG-preconditioned CG;
 (D) parallel efficiency of independent samples on the 4-core benchmark environment (the saturation seen on the 14-core workstation is reported in the text, not in this figure).}
 \label{fig:cost}
@@ -600,6 +729,10 @@ workers share a machine (about $1.1$ GB per worker at 14 workers of a 16 GB mach
 \textbf{Quadrature-matrix versus fused-kernel evaluation of convection.} The matrix form \cref{eq:convect} is compact and dimension-agnostic (the same $\Phi$-type matrices assemble every operator), but at each step it streams four large sparse matrices ($\Phi$, $\Phi_x$, $\Phi_y$ and $\Phi^{\!\top}$, with $7\nt\times6$ nonzeros each) and builds temporaries of size $N_q$.
 The fused kernel loops over elements, gathers the six nodal velocities of a triangle, forms $\vu$ and $\nabla\vu$ at the seven quadrature points and scatters the contribution: it touches only nodal data and the element geometry, so it moves much less memory and is compute-bound. Together with evaluating the force residual on the cylinder rows only (instead of on all rows), it brought a level-0 run from
 $77$ s to $51$ s in the benchmark environment (exact same mathematics, \texttt{PLAN.md}). Parked options not implemented: a lumped (row-sum) mass in the projection step (QoIs identical to 4 digits, about $-25\%$ time), OIFS, batched multi-right-hand-side solves, a different sparse direct solver.
+
+\textbf{Run identity, failures and restart \tImp\ (S1).} A run is a function of its configuration (case, mesh, physics, numerics, outputs), and its identity is the SHA-256 hash of the configuration's canonical JSON serialisation: equal configurations are recognised, any change gives a new identity, and results are keyed by it.
+Failures are returned as status codes, not as NaN fields (\texttt{CFL\_BLOWUP}, \texttt{MESH\_FAIL} --- also for a folded curved cell ---, \texttt{NO\_CONVERGENCE} for the Picard iteration, \texttt{OTHER}), so the UQ layer can treat them as data (e.g.\ learn the stable region of the parameter box).
+A time-dependent run can be saved and restarted bit-identically (the state includes the two convective terms needed by AB2). The curved cells cost nothing measurable (77 of 2,939 at level 0), and a steady solve replaces a time-marched one ($T=30$) by seconds of computation (\cref{tab:bench}).
 
 \textbf{Parallel throughput.} One sample is one process with BLAS/OpenMP threads pinned to one; samples are independent. On the 4-core benchmark environment, $1\to4$ workers keeps the efficiency between $90\%$ and $102\%$ (\cref{fig:cost}D), but on the 14-core workstation the aggregate throughput plateaus at about 7 workers
 because every worker streams its own $\approx38$ MB per step through shared caches: planning figure $\approx2{,}500$--$7{,}000$ unsteady runs per day depending on mesh level (\texttt{PLAN.md}). Interpretation: the solver is memory-bound (low arithmetic intensity: each matrix entry loaded is used once or twice).
@@ -611,15 +744,16 @@ because every worker streams its own $\approx38$ MB per step through shared cach
 \begin{table}[ht]\centering\footnotesize
 \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.2cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{2.9cm}@{}}\toprule
 \textbf{Issue} & \textbf{Mathematical origin} & \textbf{Symptom observed in this project} & \textbf{Status / plan}\\\midrule
-Inf--sup (LBB) & Saddle point \cref{eq:saddle}; pressure must be controlled by the velocity \cref{eq:infsup} & None with $\Pk2/\Pk1$ (that is the point of the choice); $\Pk1/\Pk1$ would produce spurious pressure modes & Taylor--Hood \tImp; checked by Stokes MMS \tPlan{S2}\\
-Outflow condition & Natural BC \cref{eq:outflow} with gradient-form viscosity; $p=0$ pinned at $\Gout$ & Works at $\Re\le139$ in the probe; vortices exit; backflow with larger forcing/$\Re$ is not controlled & Backflow stabilisation if $\Re$ or forcing grows \tFut\\
-CFL (explicit convection) & AB2 stability region \cref{eq:cfl} & $\Dt=10^{-3}$ blows up at $t=0.55$ ($\Ubar=1$); stress campaign: 16 of 32 runs blow up at $\Dt\,U\gtrsim10^{-3}$; recorded as \texttt{CFL\_BLOWUP} & $\Dt$ from worst-case corner; OIFS/BDF2--EXT2 \tPlan{S2/S3}\\
-Splitting error & Non-rotational IPCS imposes $\partial_n\varphi=0$ where $\partial_np\ne0$ (\cref{sec:splitting}) & Pressure boundary layer at walls; first-order pressure; affects forces at the cylinder (not isolated separately in the repository) & Rotational form \cref{eq:rot} \tPlan{S2/S3}\\
-Polygonal geometry & Straight chords: $O(h^2)$ geometry error for $\Pk2$ solution of $O(h^3)$ (\cref{sec:geomerr}) & $\approx2\%$ on $C_{L,\max}$ at level 0 (1.0269 versus 1.0031 at level 1) & Curved isoparametric elements \tPlan{S2}\\
+Inf--sup (LBB) & Saddle point \cref{eq:saddle}; pressure must be controlled by the velocity \cref{eq:infsup} & None with $\Pk2/\Pk1$ (that is the point of the choice); $\Pk1/\Pk1$ would produce spurious pressure modes & Taylor--Hood \tImp; Stokes MMS and $\beta_h\approx0.44$ measured (\cref{tab:ladder})\\
+Outflow condition & Natural BC \cref{eq:outflow} with gradient-form viscosity; IPCS also pins $p=0$ at $\Gout$ vertices & Works at $\Re\le139$ in the probe; vortices exit; backflow with larger forcing/$\Re$ is not controlled & Backflow stabilisation if $\Re$ or forcing grows \tFut\\
+CFL (explicit convection) & AB2 stability region \cref{eq:cfl} & $\Dt=10^{-3}$ blows up at $t=0.55$ ($\Ubar=1$); stress campaign: 16 of 32 runs blow up at $\Dt\,U\gtrsim10^{-3}$; recorded as \texttt{CFL\_BLOWUP} & $\Dt$ from worst-case corner; OIFS/BDF2--EXT2 \tPlan{on demand}\\
+Splitting error & Non-rotational IPCS imposes $\partial_n\varphi=0$ where $\partial_np\ne0$ (\cref{sec:splitting}) & Pressure first order in $\Dt$ (Taylor--Green: $1.01$; velocity $2.00$); $C_{L,\max}$ changes $<10^{-4}$ when $\Dt$ is divided by 4 & Rotational form \cref{eq:rot} \tPlan{on demand}\\
+Polygonal geometry & Physical data on straight chords: $O(h^2)$ in $L^2$, $O(h^{3/2})$ in $H^1$ for $\Pk2$ \cref{eq:georates} & Annulus orders $2.05/1.59$; DFG 2D-1 level 0 $C_D$ $5.5743$ (curved: $5.5781$, ref.\ $5.5795$); lift changes $\le0.002$ & Isoparametric $\Pk2$ cells \tImp\\
+Wake resolution at level 0 & Spatial discretisation error of the shear layers and near wake & $C_{L,\max}$ $1.030\to1.005\to0.990$ on levels 0--2; 2D-1 $C_L$ $2\%$ low at level 0 (not geometry, not $\Dt$) & Level 1 for lift-type outputs, or level as fidelity axis (open decision)\\
 Topology change with geometry & Delaunay graph of a force equilibrium is discontinuous in the parameters (\cref{sec:topology}) & Field vectors of different length per sample; only mesh-independent parameters were usable in the probe & Template + morphing \tPlan{S4}\\
 Phase dependence of instantaneous fields & Limit cycle: the phase of the solution at fixed $t$ is a free coordinate of the attractor (\cref{sec:phase}) & Surrogate skill $Q^2\approx0$ for instantaneous fields at $t=10$ versus $\ge0.99$ for phase-invariant fields (\cref{fig:phase}) & Phase-invariant outputs by design \tPlan{S5}\\
 Bifurcation non-smoothness & Hopf: amplitude $\propto\sqrt{\Re-\Rec}$ \cref{eq:landau}; $\St$ and amplitude non-analytic at onset & Probe kept away from $\Rec$ (steady $\Re\le40$, unsteady $\Re\ge68$); the transition itself is untested & Separate regimes; the transition as a dedicated experiment \tFut\\
-Mesh-noisy QoIs & Point-wise QoI evaluated on a piecewise-linear field: interpolation error depends on the mesh, deterministic in the parameters, not white noise & Recirculation length: $Q^2=0.998$ but 90\% interval coverage $0.72$ (0.66 with learned noise) & Smoother QoI (weak form / integral-based) or calibrated error model \tPlan{S5}\\
+Mesh-noisy QoIs & Point-wise QoI evaluated on a piecewise-linear field: interpolation error depends on the mesh, deterministic in the parameters, not white noise & Recirculation length: $Q^2=0.998$ but 90\% interval coverage $0.72$ (0.66 with learned noise); DFG $\Delta p$ moves $\pm0.3\%$ with local mesh details at levels 0--1 & Smoother QoI (weak form / integral-based) or calibrated error model \tPlan{S5}\\
 Memory-bound parallelism & Low arithmetic intensity of sparse back-substitution; factor memory $\propto n^{1.3}$ & Throughput plateaus at about 7 workers on 14 cores; $\approx1.1$ GB per worker budget & Parked efficiency items (lumped mass, OIFS, batching) \tPlan{S7}\\\bottomrule
 \end{tabularx}
 \caption{Issue $\to$ mathematical origin $\to$ observed symptom $\to$ status.}
@@ -630,13 +764,13 @@ Memory-bound parallelism & Low arithmetic intensity of sparse back-substitution;
 After the Hopf bifurcation the long-time solution is a periodic orbit $\vu(\vx,t)=\vu_\star(\vx,\,ft+\theta_0)$: the cycle $\vu_\star$ and the frequency $f$ are determined by the parameters, whereas the phase offset $\theta_0$ depends on the initial transient, and a small change of $\St$ moves the vortices at a fixed time by an
 arbitrary amount ($\delta\theta=\delta f\cdot T_{\text{run}}$). A surrogate learning \emph{instantaneous} fields at a fixed time sees an oscillating, effectively unpredictable pattern: on the probe's 64 unsteady runs it has no skill ($Q^2=0.014$ for velocity, $-0.037$ for vorticity at $t=10$) and needs 24--34 principal modes where phase-invariant fields need 5--7;
 time-mean and RMS fields and phase-locked cycles are learned with $Q^2\ge0.99$ (\cref{fig:phase}, from \texttt{docs/INTEGRATION\_PROBE.md}). The phase convention adopted for the cycle is: phase 0 at the upward zero-crossing of the mean-removed lift; snapshots are mapped to the local phase between crossings and fitted with $4$ harmonics at $K=16$ phases per period (\cref{fig:cycle}).
-\begin{figure}[t]\centering
-\includegraphics[width=\textwidth]{p4_phase_pathology.png}
+\begin{figure}[!htb]\centering
+\includegraphics[width=0.8\textwidth]{p4_phase_pathology.png}
 \caption{The phase pathology on real solver data: POD spectra of phase-invariant and instantaneous fields, surrogate skill ($Q^2$, 5-fold) by representation, and instantaneous vorticity at $t=10$ for three parameter points.}
 \label{fig:phase}
 \end{figure}
-\begin{figure}[t]\centering
-\includegraphics[width=0.92\textwidth]{p6b_cycle_phases.png}
+\begin{figure}[!htb]\centering
+\includegraphics[width=0.7\textwidth]{p6b_cycle_phases.png}
 \caption{Solver (left) versus surrogate of the limit cycle (right) at a held-out parameter point, four phases of the cycle; period error $-0.0017\%$, field error $0.8\%$ (velocity) and $3.3\%$ (vorticity) in the weighted norm.}
 \label{fig:cycle}
 \end{figure}
@@ -663,20 +797,20 @@ A parameter box that straddles $\Rec$ produces a non-smooth input--output map: b
 % =====================================================================================================
 \section{How to update this document}\label{sec:update}
 \begin{itemize}
-\item \textbf{S1} (package, configuration-hash run identity, status codes, restart states): update \cref{sec:toy} (parameters and regimes) and \cref{sec:cfl} (failures reported as statuses); no change to the mathematics.
-\item \textbf{S2} (curved $\Pk2$ boundary, verification ladder, rotational form, time-scheme upgrades): rewrite \cref{sec:geomerr}, \cref{sec:splitting}, \cref{sec:upgrades} and \cref{sec:verif}, flip the tags from \tPlan{S2} to \tImp, replace the remark on polygonal geometry in \cref{tab:bites}, and add the measured convergence orders and mesh-level results to \cref{tab:bench}.
-\item \textbf{S3} (steady Newton solver): turn the paragraph of \cref{sec:upgrades} into a full subsection (Jacobian, convergence, linear solvers for the saddle-point Jacobian, continuation in $\Re$) and update \cref{sec:linalg} (the Jacobian is not constant).
-\item \textbf{S4} (template mesh, harmonic-extension morphing, tag registry): update \cref{sec:topology} and the last subsection of \cref{sec:meshing} with the final choice of $\kappa$, the admissibility criteria and the measured quality limits; update the corresponding row of \cref{tab:bites}.
-\item \textbf{S5/S6} (QoI and field extraction, UQ adapter): extend \cref{sec:qoi} and \cref{sec:phase} (final phase convention, harmonic fields, smoother recirculation-length definition).
+\item \textbf{S1--S2 (done, this version):} package \texttt{ufe}, run identity, statuses, restart (\cref{sec:comp}); isoparametric cells (\cref{sec:iso,sec:quad,sec:geomerr}); coupled steady solver (\cref{sec:steady}); verification ladder (\cref{sec:verif}); verified DFG definitions and three mesh levels (\cref{sec:dfg}).
+\item \textbf{S3} (Newton): turn the Newton paragraph of \cref{sec:steady} into a subsection ($\mathsf C'(\vw)$, quadratic convergence, continuation in $\Re$, solvers for the non-symmetric Jacobian, sensitivities); update \cref{sec:linalg}; add a rung to \cref{tab:ladder}.
+\item \textbf{S4} (template mesh, morphing): update \cref{sec:topology} and the last subsection of \cref{sec:meshing} (final $\kappa$, admissibility criteria including $\det J>0$ on curved cells, whose edge nodes must be re-projected on the moved circle, measured quality limits) and the row of \cref{tab:bites}.
+\item \textbf{S5/S6} (QoI and field extraction, UQ adapter on \texttt{ufe}): extend \cref{sec:qoi} and \cref{sec:phase} (final phase convention, harmonic fields, smoother recirculation length); record the choice of mesh level(s) for the first study (\cref{sec:dfg}).
+\item \textbf{Upgrades on demand} (rotational IPCS, BDF2--EXT2, OIFS): when adopted, rewrite \cref{sec:splitting,sec:upgrades,sec:cfl}, add the measured orders to \cref{tab:ladder} and flip the tags.
 \item \textbf{UQ-side chapter}: insert it as a new section between the present \cref{sec:bites} and \cref{sec:uq}, replacing the provisional list by definitions and one worked derivation per topic; keep the provisional tag only for topics not yet written. A new chapter for each additional physics (heat, non-Newtonian, 3-D) should follow the pattern ``what you need to know / formulation / implementation / where it bites''.
-\item \textbf{Always:} re-run \texttt{docs/theory/checks/code\_consistency.py}, update the numbers in the tables from the repository files they quote, and keep literature values marked \tbv\ until verified against the source.
+\item \textbf{Always:} re-run \texttt{docs/theory/checks/code\_consistency.py} (with the repository environment), update the numbers in the tables from the repository files they quote (\texttt{docs/verification/}), and keep literature values marked \tbv\ until verified against the source.
 \end{itemize}
 
 % =====================================================================================================
 \appendix
 \section{Notation}\label{app:notation}
-\begin{center}\small
-\begin{tabularx}{\textwidth}{@{}>{$}l<{$}X@{}}\toprule
+{\small
+\begin{longtable}{@{}>{$}l<{$}>{\raggedright\arraybackslash}p{0.6\textwidth}@{}}\toprule
 \multicolumn{2}{@{}l}{\textbf{Physics and geometry}}\\
 \Omega,\ \partial\Omega & flow domain (channel minus disc) and its boundary; $\Gin,\Gout,\Gw,\Gcyl$ inflow, outflow, walls, cylinder; $\GD=\Gin\cup\Gw\cup\Gcyl$\\
 L,\ H,\ R,\ D=2R,\ \vx_c & channel length 2.2, height 0.41; cylinder radius 0.05, diameter 0.1, centre $(0.2,0.2)$\\
@@ -684,60 +818,75 @@ L,\ H,\ R,\ D=2R,\ \vx_c & channel length 2.2, height 0.41; cylinder radius 0.05
 \nu,\ \Ubar,\ \Um=\tfrac32\Ubar & kinematic viscosity, mean inflow speed, peak inflow speed\\
 \Re=\Ubar D/\nu,\ \Rec,\ \St=fD/\Ubar & Reynolds number, critical Reynolds number of the Hopf bifurcation, Strouhal number\\
 \tau & tilt of the inflow profile \cref{eq:tilt}\\
-C_D,\ C_L,\ \Delta p,\ L_r & drag and lift coefficients \cref{eq:cdcl}, pressure drop, recirculation length\\
+C_D,\ C_L,\ \Delta p,\ L_a & drag and lift coefficients \cref{eq:cdcl}, pressure drop, recirculation length ($L_r$ in the probe)\\
+\vx_a,\ \vx_e;\ f,\ t_0 & front and rear points of the cylinder; shedding frequency, time of maximal lift (DFG 2D-2)\\
 \multicolumn{2}{@{}l}{\textbf{Finite elements}}\\
 \Th,\ \nt,\ \nv,\ n_e,\ \nd & triangulation, number of triangles, vertices ($=\Pk1$ dofs), edges, $\Pk2$ dofs ($\nd=\nv+n_e$)\\
 L_0,L_1,L_2 & barycentric coordinates on a triangle\\
+\hat T,\ \bm\xi,\ \hat\varphi_a & reference triangle, reference coordinates, reference basis functions\\
+\vx(\bm\xi),\ \bm X_a,\ J,\ J_1 & geometry map \cref{eq:isomap}, its six geometry nodes, its Jacobian $\partial\vx/\partial\bm\xi$, the constant Jacobian of an affine cell\\
+\Omega_h & discrete domain (polygonal with straight chords, piecewise parabolic cylinder with curved cells)\\
 \psi_i,\ \varphi_j & $\Pk1$ (pressure) and $\Pk2$ (velocity) basis functions\\
 \Vh,\ \Qh,\ V_g,\ V_0,\ Q & discrete velocity/pressure spaces; continuous velocity spaces with/without Dirichlet data; pressure space\\
-\Phi,\Phi_x,\Phi_y,\ \Psi,\Psi_x,\Psi_y,\ \Wq & quadrature-point evaluation matrices (values, $x$- and $y$-derivatives) of $\Pk2$ and $\Pk1$ bases and the diagonal weights $|T|w_q$\\
+\Phi,\Phi_x,\Phi_y,\ \Psi,\Psi_x,\Psi_y,\ \Wq & quadrature-point evaluation matrices (values, physical $x$- and $y$-derivatives) of $\Pk2$ and $\Pk1$ bases and the diagonal weights $\tfrac12|\det J|w_q$\\
 \Mm,\ \Km,\ \Kp & $\Pk2$ mass, $\Pk2$ stiffness, $\Pk1$ stiffness\\
 \Dm=(\Dm_x\ \Dm_y),\ \Gm=(\Gm_x\ \Gm_y),\ \mathbf m_1 & divergence, gradient operators, lumped $\Pk1$ mass\\
 \Nv(\bu) & weak convective term \cref{eq:convect}\\
+\mathsf C(\vw),\ \mathsf C'(\vw) & Oseen convection matrix \cref{eq:steady} and the Newton block \cref{eq:newton}\\
+\beta,\ \beta_h,\ \Mm_p & inf--sup constant \cref{eq:infsup}, its discrete value \cref{eq:betah}, $\Pk1$ pressure mass matrix\\
 \bu=(\bu_x,\bu_y),\ \bp,\ \bm\varphi & dof vectors of velocity components, pressure, pressure increment\\
 F,\ B & free and Dirichlet velocity dofs\\
 \multicolumn{2}{@{}l}{\textbf{Time stepping}}\\
 \Dt,\ \bu^n,\ \bu^*,\ \bp^n & time step, state at level $n$, tentative velocity, pressure at level $n$\\
 \varphi_{\text{(scalar)}}=p^{n+1}-p^n & pressure increment (the same symbol $\varphi$ with a dof vector $\bm\varphi$ is used; the basis functions $\varphi_j$ always carry an index)\\
 \ip{\cdot}{\cdot} & $L^2$ inner product\\\bottomrule
-\end{tabularx}
-\end{center}
+\end{longtable}}
 
 \section{Glossary}\label{app:glossary}
-\begin{description}[leftmargin=1em,style=nextline,itemsep=3pt]
+\begin{description}[leftmargin=1em,itemsep=1pt,font=\normalfont\bfseries]\small
 \item[Barycentric coordinates] the affine weights $L_i$ expressing a point of a triangle as a convex combination of its vertices.
 \item[CFL condition] Courant--Friedrichs--Lewy: stability condition $|\vu|\Dt/h\lesssim C$ of explicit advection schemes.
 \item[Crank--Nicolson] second-order implicit time scheme using the average of the old and new levels.
 \item[Hopf bifurcation] loss of stability of a steady state to a pair of complex eigenvalues crossing the imaginary axis; a periodic orbit (limit cycle) is born.
 \item[Index-2 DAE] differential--algebraic system that needs two ``steps'' (one differentiation of the constraint plus the ODE) to be reduced to an ODE; here, velocity ODE plus divergence constraint with the pressure as multiplier.
 \item[Inf--sup (LBB) condition] \cref{eq:infsup}; compatibility condition between the velocity and pressure spaces.
+\item[Isoparametric element] element whose geometry map uses the same basis as the unknown ($\Pk2$ here), so that cells along a curved boundary are curved.
+\item[Manufactured solution (MMS)] a chosen exact solution inserted in the equations to obtain the source term, used to measure convergence orders.
 \item[Mass matrix / stiffness matrix] $\Mm_{ij}=\int\varphi_i\varphi_j$, $\Km_{ij}=\int\nabla\varphi_i\!\cdot\!\nabla\varphi_j$.
 \item[Natural / essential boundary condition] a natural condition follows from the weak form (the boundary term is omitted); an essential one is imposed on the function space.
+\item[Picard (Oseen) iteration] fixed-point iteration for steady Navier--Stokes in which the transporting velocity is frozen at the previous iterate.
 \item[Projection method] fractional-step method: advance velocity ignoring the constraint, then project onto divergence-free fields (Chorin--Temam).
-\item[Quadrature degree] the highest polynomial degree integrated exactly by the rule; degree 5 here.
+\item[Quadrature degree] the highest polynomial degree integrated exactly by the rule; degree 5 for the operators here.
 \item[Strouhal number] dimensionless shedding frequency $fD/\Ubar$.
 \item[Taylor--Hood] the element pair $\Pk{k+1}/\Pk{k}$ ($\Pk2/\Pk1$ here) satisfying the inf--sup condition.
 \item[Weak form] the formulation obtained by testing the PDE with functions and integrating by parts; requires fewer derivatives of the solution.
 \end{description}
 
 \section{Code-consistency log}\label{app:consistency}
-Checks performed while writing this document (script \texttt{docs/theory/checks/code\_consistency.py}, output saved next to it). The code was not modified.
+Checks of \texttt{docs/theory/checks/code\_consistency.py} (output saved next to it; part 1 on the prototype, part 2 on \texttt{ufe}). The code was not modified.
 \begin{itemize}
-\item \textbf{Matches:} the IPCS steps \cref{eq:ipcs1}--\cref{eq:ipcs3} (signs, $\Dm^{\!\top}\bp^n$ on the right, $\Mm/\Dt\pm\tfrac\nu2\Km$, $\Kp\bm\varphi=-\Dm\bu^*/\Dt$, $\Mm(\bu^{n+1}-\bu^*)=-\Dt\,\Gm\bm\varphi$); the $\Pk2$ basis and local node order \cref{eq:p2} (Kronecker property exact); the quadrature rule \cref{eq:quad7} (exact to degree 5, error $1.6\times10^{-4}$ at degree 6); $\Gm=-\Dm^{\!\top}$ on interior rows;
-the mean-preserving tilt \cref{eq:tilt}; $\varphi=0$ and hence $p=0$ at the outflow vertices; constants in the kernel of $\Km$; $\sum$ of lumped mass $=\int_{\Omega_h}1$.
+\item \textbf{Matches, prototype (inherited unchanged by \texttt{ufe}):} the IPCS steps \cref{eq:ipcs1}--\cref{eq:ipcs3} (signs, $\Dm^{\!\top}\bp^n$ on the right, $\Mm/\Dt\pm\tfrac\nu2\Km$, $\Kp\bm\varphi=-\Dm\bu^*/\Dt$, $\Mm(\bu^{n+1}-\bu^*)=-\Dt\,\Gm\bm\varphi$); the $\Pk2$ basis and node order \cref{eq:p2}; the rule \cref{eq:quad7} (exact to degree 5, error $1.6\times10^{-4}$ at degree 6); $\Gm=-\Dm^{\!\top}$ on interior rows;
+the mean-preserving tilt \cref{eq:tilt}; $p=0$ at the outflow vertices; constants in the kernel of $\Km$; $\sum$ of lumped mass $=|\Omega_h|$.
+\item \textbf{Matches, \texttt{ufe}:} the Jacobian \cref{eq:isomap} on curved cells equals a central finite difference of the map (relative $2\times10^{-8}$, the finite-difference accuracy) and is constant on affine cells; curved edge nodes lie on the circle ($2\times10^{-17}$), equidistant from the edge ends, at most $5.7\times10^{-5}$ from the chord midpoints;
+area error $8.9\times10^{-6}$ (chords) versus $7.7\times10^{-10}$ (curved); Newton inversion of the map to $5\times10^{-14}$; $\Gm=-\Dm^{\!\top}$ on interior rows with curved cells ($5\times10^{-17}$);
+on curved-cell rows the degree-5 and degree-8 rules agree to round-off for $\Dm$, $\Mm$ (exact integrands, \cref{sec:quad}) and to $6\times10^{-9}$ for $\Km$; collapsed rules exact to their degree;
+$\Dm_x^{\!\top}\mathbf 1$ vanishes on interior rows and sums to $H$ on the outflow rows; the blocks of the steady matrix are exactly those of \cref{eq:steady} (Stokes matrix symmetric, $\mathsf C(\vu)\bu=\Nv(\bu)$).
 \item \textbf{Remarks, no change made:}
-(i)~the README says $p=0$ ``weakly'' at the outflow; the code enforces $\varphi=0$ strongly at the outflow vertices, so $p=0$ there exactly, while the velocity is free (the natural condition $\nu\partial_n\vu=p\vn$ then reduces to $\nu\partial_n\vu=\bm0$ at those vertices);
-(ii)~the pressure problem uses the Laplacian $\Kp$ rather than the discrete Schur complement, so the final velocity is only approximately divergence-free (\cref{sec:ipcs}; $\|\Dm\bu\|$ is small compared to $\|\nabla\vu\|$ but not zero);
-(iii)~the force residual \cref{eq:force} is evaluated at the end-of-step state with convection and viscosity taken at level $n{+}1$, a backward-Euler-type residual that is not the exact reaction of the Crank--Nicolson/AB2 step; it is consistent to $O(\Dt)$ and is used as such in the benchmarks;
-(iv)~\texttt{run\_cases.py} sets the default time step of the \texttt{re100} case to $10^{-3}$, the value that the README reports as unstable on level 0 (the README commands pass $5\!\times\!10^{-4}$ explicitly);
-(v)~the start-up ramp length differs between the toy run script (0.5), the probe's unsteady regime (0.3) and the benchmark scripts (0.05) --- a parameter, not an error, but the effective start-up differs between the quoted results.
+(i)~the prototype README says $p=0$ ``weakly'' at the outflow; the code enforces $\varphi=0$ strongly at the outflow vertices, so $p=0$ there exactly while the velocity is free (the natural condition then reduces to $\nu\partial_n\vu=\bm0$ at those vertices);
+(ii)~the pressure problem uses $\Kp$ rather than the discrete Schur complement, so the velocity is only approximately divergence-free (\cref{sec:ipcs});
+(iii)~the IPCS force \cref{eq:force} uses the end-of-step state with convection and viscosity at level $n{+}1$, a backward-Euler-type residual, not the exact reaction of the CN/AB2 step (consistent to $O(\Dt)$); the steady force \cref{eq:steadyforce} is the exact discrete reaction;
+(iv)~the prototype's \texttt{run\_cases.py} defaults the \texttt{re100} time step to $10^{-3}$, the value its README reports as unstable on level 0;
+(v)~the start-up ramp differs between the toy run script (0.5), the probe (0.3) and the benchmark scripts (0.05) --- a parameter, but the quoted results have different start-ups;
+(vi)~the inverse-map Newton loop of \texttt{ufe} stops after a fixed number of iterations without reporting non-convergence (harmless for the mildly curved cells here, as checked).
 \end{itemize}
 
 % =====================================================================================================
 \section{References}\label{app:refs}
-\textbf{All bibliographic details below are written from memory and are to be verified against the original sources before use; no page numbers are given where not certain.}
-\begin{thebibliography}{99}\small
-\bibitem{schaefer} M.~Sch\"afer, S.~Turek, \emph{Benchmark computations of laminar flow around a cylinder}, in: Flow Simulation with High-Performance Computers II, Notes on Numerical Fluid Mechanics 52, Vieweg, 1996. \tbv
+\textbf{Entries marked \tbv\ are written from memory and must be checked against the original source before use; no page numbers are given where not verified.} The entries for the DFG benchmark~\cite{schaefer,nabh,featflow} were checked against the FeatFlow benchmark page and the reproduction of the 1996 tables referenced in \texttt{src/ufe/cases/dfg\_reference.py}.
+\begin{thebibliography}{99}\footnotesize\setlength{\itemsep}{0pt}
+\bibitem{schaefer} M.~Sch\"afer, S.~Turek, \emph{Benchmark computations of laminar flow around a cylinder}, in: Flow Simulation with High-Performance Computers II, Notes on Numerical Fluid Mechanics 52, Vieweg, 1996, pp.~547--566.
+\bibitem{nabh} G.~Nabh, \emph{On high order methods for the stationary incompressible Navier--Stokes equations}, Preprint 42/98, University of Heidelberg, 1998 (spectral reference values for DFG 2D-1, as listed in~\cite{featflow}).
+\bibitem{featflow} FeatFlow, \emph{DFG flow around cylinder benchmark 2D-1, laminar case Re=20}, TU Dortmund, \url{https://wwwold.mathematik.tu-dortmund.de/~featflow/en/benchmarks/cfdbenchmarking/flow/dfg_benchmark1_re20.html} (consulted 2026-12-07).
 \bibitem{taylorhood} C.~Taylor, P.~Hood, \emph{A numerical solution of the Navier--Stokes equations using the finite element technique}, Computers \& Fluids 1(1), 1973. \tbv
 \bibitem{chorin} A.~J.~Chorin, \emph{Numerical solution of the Navier--Stokes equations}, Mathematics of Computation 22, 1968. \tbv
 \bibitem{temam} R.~Temam, \emph{Sur l'approximation de la solution des \'equations de Navier--Stokes par la m\'ethode des pas fractionnaires (II)}, Archive for Rational Mechanics and Analysis 33, 1969. \tbv
@@ -748,9 +897,14 @@ the mean-preserving tilt \cref{eq:tilt}; $\varphi=0$ and hence $p=0$ at the outf
 \bibitem{williamson} C.~H.~K.~Williamson, \emph{Vortex dynamics in the cylinder wake}, Annual Review of Fluid Mechanics 28, 1996. \tbv
 \bibitem{jackson} C.~P.~Jackson, \emph{A finite-element study of the onset of vortex shedding in flow past variously shaped bodies}, Journal of Fluid Mechanics 182, 1987. \tbv
 \bibitem{bbf} D.~Boffi, F.~Brezzi, M.~Fortin, \emph{Mixed Finite Element Methods and Applications}, Springer, 2013. \tbv
-\bibitem{ghia} U.~Ghia, K.~N.~Ghia, C.~T.~Shin, \emph{High-Re solutions for incompressible flow using the Navier--Stokes equations and a multigrid method}, Journal of Computational Physics 48, 1982. \tbv
 \bibitem{kovasznay} L.~I.~G.~Kovasznay, \emph{Laminar flow behind a two-dimensional grid}, Proceedings of the Cambridge Philosophical Society 44, 1948. \tbv
+\bibitem{taylorgreen} G.~I.~Taylor, A.~E.~Green, \emph{Mechanism of the production of small eddies from large ones}, Proceedings of the Royal Society of London A 158, 1937. \tbv
 \bibitem{radon} J.~Radon, \emph{Zur mechanischen Kubatur}, Monatshefte f\"ur Mathematik 52, 1948 (the seven-point degree-5 rule on the triangle). \tbv
+\bibitem{ciarletraviart} P.~G.~Ciarlet, P.-A.~Raviart, \emph{The combined effect of curved boundaries and numerical integration in isoparametric finite element methods}, in: A.~K.~Aziz (ed.), The Mathematical Foundations of the Finite Element Method with Applications to Partial Differential Equations, Academic Press, 1972. \tbv
+\bibitem{lenoir} M.~Lenoir, \emph{Optimal isoparametric finite elements and error estimates for domains involving curved boundaries}, SIAM Journal on Numerical Analysis 23(3), 1986. \tbv
+\bibitem{ciarlet} P.~G.~Ciarlet, \emph{The Finite Element Method for Elliptic Problems}, North-Holland, 1978. \tbv
+\bibitem{strangfix} G.~Strang, G.~J.~Fix, \emph{An Analysis of the Finite Element Method}, Prentice-Hall, 1973. \tbv
+\bibitem{duffy} M.~G.~Duffy, \emph{Quadrature over a pyramid or cube of integrands with a singularity at a vertex}, SIAM Journal on Numerical Analysis 19(6), 1982. \tbv
 \end{thebibliography}
 
 \end{document}

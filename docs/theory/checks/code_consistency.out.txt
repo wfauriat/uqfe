@@ -1,3 +1,5 @@
+<frozen site>:101: RuntimeWarning: Unexpected value in sys.prefix, expected /home/ai-user/Documents/Sandbox/test_cloud_code/.venv, got /home/ai-user/Documents/Sandbox/test_cloud_code/docs/theory/../../.venv
+<frozen site>:101: RuntimeWarning: Unexpected value in sys.exec_prefix, expected /home/ai-user/Documents/Sandbox/test_cloud_code/.venv, got /home/ai-user/Documents/Sandbox/test_cloud_code/docs/theory/../../.venv
 [quad7] max error on degree-5 monomials: 6.94e-18
 [quad7] max error on degree-6 monomials: 1.64e-04
 [p2_basis] max |phi_a(node_b) - delta_ab| = 0.0e+00
@@ -11,3 +13,19 @@
 [K] max |K 1| (constants in the kernel) = 3.5e-15
 [ipcs, Re=100 level 0, t=0.30] max|p| on outflow vertices = 0.0e+00; weighted ||D u|| = 3.91e-05 vs ||grad u|| = 15.82
 [ipcs] max |u_x| on outflow midpoints (velocity is free there) = 1.10
+[collapsed rule, degree 8, 25 points] max error on degree-8 monomials: 4.16e-17
+[collapsed rule, degree 9, 25 points] max error on degree-9 monomials: 3.47e-17
+[ufe level0] 2939 cells, nv=1568, ne=4507, nd=6075; 77 cylinder edges, 77 curved cells
+[iso edge nodes] max | |X_e - x_c| - R | = 2.1e-17; equidistant from the edge ends to 5.9e-17 (arc midpoint); max shift from the chord midpoint (sagitta) 5.69e-05
+[iso Jacobian] max rel |J - finite difference of x(xi)| over 20 curved cells x 7 points: 2.2e-08; min det J = 1.24e-05; affine cells: J constant per cell 0.0e+00
+[iso Jacobian] variation of det J inside curved cells: max (max-min)/mean = 3.53e-02
+[area] straight 0.8941548983 (err 8.88e-06), isoparametric 0.8941460191 (err 7.73e-10), exact 0.8941460184
+[inverse map] max |xi_Newton - xi| at 50 random points of curved cells: 4.5e-14
+[ufe G vs -D^T, curved] max|G + D^T| on interior rows 4.9e-17; on boundary rows 1.7e-02
+[quadrature on curved cells] degree-5 vs degree-8 rule, max rel. difference on curved-cell rows: D 2.4e-14, M 1.3e-14, K 6.4e-09
+[do-nothing] max |(D_x^T 1)_i| interior rows 1.1e-16; sum over all outflow rows 0.410000 (= int_out n_x ds = H = 0.41); free outflow rows: min |.| 1.4e-02 > 0, so the constant pressure is not in the kernel of the free rows
+[steady blocks] |A11-(nu K+C(w))| 0.0e+00, |A22-(nu K+C(w))| 0.0e+00, |A12| 0.0e+00, |B_x^T + D_x^T| 0.0e+00, |B_y + D_y| 0.0e+00, |C_pp| 0.0e+00
+[steady blocks] Stokes matrix symmetric: max|S - S^T| = 8.7e-19; C(u) u = N(u): max rel diff 3.9e-16
+[ufe level0] 2939 cells, nv=1568, nd=6075, unknowns 2nd+nv=13718, velocity Dirichlet dofs 377, cylinder dofs 154, outflow vertices 10, curved cells 77
+[ufe level1] 4812 cells, nv=2521, nd=9854, unknowns 2nd+nv=22229, velocity Dirichlet dofs 443, cylinder dofs 200, outflow vertices 10, curved cells 100
+[ufe level2] 8967 cells, nv=4646, nd=18259, unknowns 2nd+nv=41164, velocity Dirichlet dofs 625, cylinder dofs 302, outflow vertices 14, curved cells 151
