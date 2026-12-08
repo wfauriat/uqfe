@@ -284,3 +284,42 @@ than this code base does).
 * Results (`benchmarks/u6b_surrogate_saa_demo.py`, ~60 s → `docs/verification/u6b_ssaa_{iterations,tail}.png`,
   `u6b_surrogate_saa.json`): 1-D tail problem 26 runs vs 41,472 for direct SAA (x* 0.303 vs 0.302, z = −0.03);
   2-D tail problem over 8 seeds, warped: 36–68 runs (vs 106,240), regret ≤ 0.0036; unit-cube GP: regret up to 0.05.
+
+## 15. Outcome of U6-I — robust drag element on the cylinder (2026-12-08)
+
+Script `benchmarks/u6i_cylinder_robust.py` (level0, steady Newton + S3 linear stability per run, 4 workers);
+figures `docs/verification/u6i_design_map.png`, `u6i_verification.png`, `u6i_convergence.png`; numbers
+`u6i_cylinder_robust.json`; every run in `u6i_training.csv`; cached results `campaign/u6i_results.pkl`
+(re-plot without runs; `--rerun` recomputes).
+
+**Change from §10.** The campaign data (128 points) shows drag, lift and stability all improving together with
+aspect, so "minimise drag" (or "maximise lift") is a trivial corner solution.  The problem with a real trade-off
+is the VIV-avoidance one: **maximise the guaranteed drag CVaR₀.₉ (lower tail of c_D) s.t. Quantile₀.₉₅[Re λ₁] ≤ 0,
+i.e. P(shedding) ≤ 5 %** (drag-type flow meter / flow conditioner).  Bluffer shapes give more drag but shed
+earlier.  Where the constraint holds the steady branch is the physical flow, so steady c_D is the real drag.
+
+**Set-up.** x = (aspect ∈ [0.8, 1.25], angle ∈ ±0.3); ξ = Ubar ~ N(0.42, 0.025), ν ~ U[0.95, 1.05]e-3,
+tilt ~ N(0, 0.05), R ~ N(0.050, 0.0015), cy ~ N(0.205, 0.005) (all clipped to the campaign box; Re 5–95 %
+= 37–47).  GP coordinates = the campaign box (all Uniform), so all 128 campaign rows seed the surrogates at
+zero cost; the operating law enters only through the fixed 256-point scrambled-Sobol CRN sample, mapped to box
+coordinates (`UncertainSample.given`).  R and cy are uncertain (manufacturing / mounting) because the campaign
+varied them.
+
+**Results.**
+
+| | robust optimum | nominal optimum (ξ = nominal point) |
+|---|---|---|
+| design (aspect, angle) | (0.955, −0.14) | (0.838, −0.30) |
+| true P(shed), 64 independent runs | **4.7 %** | **42 %** |
+| true Q₀.₉₅[Re λ₁] | −0.011 | +0.165 |
+| true guaranteed drag (CVaR₀.₉ lower tail) | 3.884 | 4.214 (infeasible) |
+| true mean c_D | 4.08 | 4.42 |
+
+* Cost: 32 new solver runs for the optimisation (5 iterations, converged) + 64 verification runs + 64 for the
+  nominal-design comparison, 8.5 min on 4 cores.  A direct SAA would need ≈ 256 runs per objective evaluation.
+* Verification at x*: true guaranteed drag 3.884 (CI 3.84–3.93) vs surrogate 3.899, z = −0.57.
+* The surrogate's P(feasible) at x* is 0.44: expected for an optimum sitting on an active chance constraint
+  (a coin flip on which side of the boundary it is); the true-solver check (4.7 %) confirms it.
+* Angle is a nearly flat direction (it shifts neither c_D nor Re_c measurably in this box), so the angle of both
+  optima is weakly determined; the decision is the aspect, set by the 5 % shedding boundary.
+* Deterministic design on nominal conditions sheds 42 % of the time; robustness costs 8 % of guaranteed drag.

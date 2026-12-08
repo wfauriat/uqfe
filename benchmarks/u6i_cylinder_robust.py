@@ -222,7 +222,7 @@ def figures(res, sprob, nom, xi, xv, Pv, cd_rob, lam_rob, cd_nom, lam_nom, n0, s
     axes[0].set_title("objective (surrogate, 256-point CRN sample)", fontsize=10)
     axes[1].set_title("constraint: hatched = P(shed) > 5 % (black line)", fontsize=10)
     h, lab = axes[0].get_legend_handles_labels()
-    fig.legend(h, lab, loc="lower center", ncol=2, bbox_to_anchor=(0.5, -0.06))
+    fig.legend(h, lab, loc="lower center", ncol=2, bbox_to_anchor=(0.5, -0.11))
     fig.suptitle("U6-I  robust drag element: maximise guaranteed drag s.t. P(shedding) $\\leq$ 5 %",
                  y=1.01)
     fig.savefig(OUT / "u6i_design_map.png")
@@ -261,7 +261,8 @@ def figures(res, sprob, nom, xi, xv, Pv, cd_rob, lam_rob, cd_nom, lam_nom, n0, s
     ax.set_xlim(-0.6, 1.6)
     ax.set_ylabel("guaranteed drag at robust optimum")
     ax.set_title(f"verification  z = {res.z:+.2f}", fontsize=10)
-    ax.legend(loc="lower center", fontsize=8)
+    ax.legend(loc="upper left", fontsize=8)
+    ax.set_ylim(None, ax.get_ylim()[1] + 0.03)
     fig.tight_layout()
     fig.savefig(OUT / "u6i_verification.png")
     plt.close(fig)
