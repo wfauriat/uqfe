@@ -191,7 +191,7 @@ def test_baselines_competitive_on_smooth_function():
     mu, s = kr.predict(T[:3], return_std=True)
     assert s.shape == (3,) and np.all(s > 0)
     g = kr.gradient(T[:4])
-    h = 1e-6
+    h = 1e-4
     fd = np.column_stack([
         (kr.predict(T[:4] + h * np.eye(2)[k]) - kr.predict(T[:4] - h * np.eye(2)[k])) / (2 * h)
         for k in range(2)])

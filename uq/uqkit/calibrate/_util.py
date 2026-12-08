@@ -15,7 +15,20 @@ def rng_of(seed) -> np.random.Generator:
 
 def initial_points(target: Target, n: int, x0, rng: np.random.Generator,
                    tries: int = 100) -> np.ndarray:
-    """``n`` starting points with finite density: ``x0`` (``(dim,)`` or ``(n, dim)``) or prior."""
+    """``n`` starting points with finite density (array, ``"map"``, or ``"prior"``/``None``)."""
+    if isinstance(x0, str):
+        if x0 == "map":
+            from uqkit.calibrate.optim import map_estimate
+
+            zm = map_estimate(target, seed=rng).samples_z[0]
+            X = zm + 1e-2 * rng.standard_normal((n, target.dim))
+            bad = ~np.isfinite(target.logpdf_z(X))
+            if bad.any():
+                X[bad] = zm
+            return X
+        if x0 != "prior":
+            raise ValueError(f"unknown x0={x0!r}; expected 'map', 'prior', None, or array")
+        x0 = None
     if x0 is not None:
         X = np.atleast_2d(np.asarray(x0, dtype=float))
         X = np.repeat(X, n, axis=0) if X.shape[0] == 1 else X

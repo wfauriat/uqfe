@@ -78,7 +78,7 @@ def _fd_hessian(target: Target, z: np.ndarray, h: float = 1e-4) -> np.ndarray:
 
 
 def laplace(target: Target, n_samples: int = 2000, seed=0, hessian: str = "auto",
-            n_starts: int = 4, z0=None) -> Posterior:
+            n_starts: int = 4, z0=None, eval_logp: bool = False) -> Posterior:
     """Laplace approximation ``N(z_map, H^-1)`` of the z-space posterior and evidence estimate.
 
     ``H = -grad^2 log pi(z_map)``; ``hessian`` is ``"gn"`` (Gauss-Newton ``I + J^T C^-1 J``,
@@ -87,6 +87,8 @@ def laplace(target: Target, n_samples: int = 2000, seed=0, hessian: str = "auto"
     The evidence is ``log Z = log pi(z_map) + dim/2 log 2 pi - 1/2 log det H`` (exact for a
     Gaussian posterior).  ``diagnostics`` has ``z_map``, ``cov_z``, ``theta_map`` and
     ``cov_theta`` (z covariance mapped by the local Jacobian of the z -> physical map).
+    Set ``eval_logp=True`` to evaluate ``target.logpdf_z`` at all ``n_samples`` draws (otherwise
+    ``logp`` is filled with ``NaN`` to avoid expensive target evaluations).
     """
     rng = rng_of(seed)
     best, _ = _find_map(target, n_starts, rng, z0, "L-BFGS-B", 500)
@@ -110,6 +112,7 @@ def laplace(target: Target, n_samples: int = 2000, seed=0, hessian: str = "auto"
                           / (2 * h) for e in np.eye(target.dim)])
     diag = {"z_map": zm, "cov_z": cov_z, "theta_map": target.to_physical(zm[None, :])[0],
             "cov_theta": Dm @ cov_z @ Dm.T, "hessian": mode, "hessian_matrix": H}
+    logp = target.logpdf_z(Z) if eval_logp else np.full(n_samples, np.nan)
     return Posterior(samples=target.to_physical(Z), samples_z=Z, names=list(target.names),
-                     engine="laplace", logp=target.logpdf_z(Z), log_evidence=log_ev,
+                     engine="laplace", logp=logp, log_evidence=log_ev,
                      diagnostics=diag)

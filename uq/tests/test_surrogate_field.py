@@ -101,11 +101,27 @@ def test_predict_field_std_and_energy_rank(blobs):
     mu, sd = fs.predict_field(U[60:65], return_std=True)
     assert mu.shape == sd.shape == (5, *spec.sample_shape) and np.all(sd >= 0) and sd.max() > 0
     np.testing.assert_allclose(mu, fs.predict_field(U[60:65]))
-    # variance formula: sum_k s_k^2 phi_k^2 at one node
+    # variance formula: sum_k s_k^2 phi_k^2 + truncation_var_ at one node (and reg-only opt-out)
     _, S = fs.predict_coefficients(U[60:65], return_std=True)
     phi = fs.reducer.modes.reshape(fs.r_, *spec.sample_shape)
-    np.testing.assert_allclose(sd[0] ** 2, np.tensordot(S[0] ** 2, phi**2, axes=(0, 0)),
-                               rtol=1e-8, atol=1e-14)
+    reg_var = np.tensordot(S[0] ** 2, phi**2, axes=(0, 0))
+    np.testing.assert_allclose(sd[0] ** 2, reg_var + fs.truncation_var_, rtol=1e-8, atol=1e-14)
+    mu_reg, sd_reg = fs.predict_field(U[60:65], return_std=True, include_truncation=False)
+    np.testing.assert_allclose(mu_reg, mu)
+    np.testing.assert_allclose(sd_reg[0] ** 2, reg_var, rtol=1e-8, atol=1e-14)
+
+
+def test_predict_field_std_includes_truncation_at_low_rank(blobs):
+    m, U, X = blobs
+    spec = m.field_specs["u"]
+    fs = FieldSurrogate(WeightedPOD(), lambda: GaussianProcess(n_restarts=1),
+                        rank=3).fit(U[:60], X[:60], spec)
+    mu, sd_tot = fs.predict_field(U[60:90], return_std=True)
+    _, sd_reg = fs.predict_field(U[60:90], return_std=True, include_truncation=False)
+    assert np.all(sd_tot >= sd_reg) and fs.truncation_var_.max() > 0
+    rms_z_tot = np.sqrt(np.mean(((X[60:90] - mu) / np.maximum(sd_tot, 1e-12)) ** 2))
+    rms_z_reg = np.sqrt(np.mean(((X[60:90] - mu) / np.maximum(sd_reg, 1e-12)) ** 2))
+    assert rms_z_tot < rms_z_reg and rms_z_tot < 2.0
 
 
 def test_time_resolved_vector_field_and_errors():

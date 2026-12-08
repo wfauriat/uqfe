@@ -566,3 +566,12 @@ Verdict: S4 is cleared for merging `feat/s5-s6` into `uqfe`.
   declared DESIGN or UNCERTAIN, not fixed. Next: piece 4 (`bayes_opt`) or U6-I directly.
 * **U6-I done (2026-12-08)**: robust drag element on the cylinder (spec §15, D25): max CVaR₀.₉ lower tail of c_D s.t. P(shed) ≤ 5 %, seeded with the 128 campaign points; 32 new runs to converge, true P(shed) 4.7 % at the robust optimum vs 42 % for the nominal optimum. Next: `bayes_opt` (U6b piece 4) or U7.
 * **U6b piece 4 done (2026-12-08)**: `bayes_opt` (D26, spec §16), constrained log-EI with "crn" (exact SAA solver) and "fresh" (noisy, targets the true risk) sampling; T7 Branin/Rosenbrock 5/5 seeds; 9 tests; figures `docs/verification/u6b_bo_*.png`. U6 complete; next: U7.
+
+### A.19 O1–O4 and fragile GP test resolved (2026-12-08)
+
+* **Fragile FD test** (`uq/tests/test_surrogate_gp.py::test_baselines_competitive_on_smooth_function`): central FD step changed from `h = 1e-6` to `h = 1e-4`.
+* **O1 (`FieldSurrogate` truncation variance, `uq/uqkit/surrogate/field.py`, D17)**: `fit()` stores `truncation_var_ = mean((X - decode(encode(X)))^2, axis=0)`; `predict_field(return_std=True, include_truncation=True)` adds it to the regression variance by default (`include_truncation=False` opts out). Updated `test_predict_field_std_and_energy_rank` and added `test_predict_field_std_includes_truncation_at_low_rank` in `uq/tests/test_surrogate_field.py`.
+* **O2 (MCMC `x0="map"` default, `uq/uqkit/calibrate/_util.py`, `mcmc.py`)**: `initial_points` supports `x0="map"` (1e-2 Gaussian ball around `map_estimate`) and `x0="prior"`/`None`; `adaptive_metropolis`, `ensemble_sampler`, and `hmc` now default to `x0="map"`.
+* **O3 (`ensemble_sampler` diagnostics, `uq/uqkit/calibrate/result.py`)**: `Posterior.summary()` falls back to `diagnostics["rhat"]` and `diagnostics["ess"]` when `chains is None`, surfacing per-parameter `rhat` and `ess` in `summary()` and `str(post)`.
+* **O4 (`laplace` bulk `logpdf_z`, `uq/uqkit/calibrate/optim.py`)**: added `eval_logp: bool = False` to `laplace`; by default `logp` is `NaN` of shape `(n_samples,)` instead of evaluating `target.logpdf_z(Z)` on all draws.
+* **Verification**: `uq/docs/DECISIONS.md` updated (D17, O1–O4 resolved); regression tests added in `uq/tests/test_calibrate_engines.py` (`test_narrow_posterior_map_start_and_laplace_eval_logp`, `test_ensemble_sampler`); `ruff check uq/` clean and `pytest uq/tests` **308 passed** in 92.03 s.

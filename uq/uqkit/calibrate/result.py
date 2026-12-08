@@ -87,12 +87,19 @@ class Posterior:
         if self.chains is not None and self.chains.shape[1] >= 8:
             rh = np.atleast_1d(split_rhat(self.chains))
             ess = np.atleast_1d(effective_sample_size(self.chains))
+        else:
+            if "rhat" in self.diagnostics and self.diagnostics["rhat"] is not None:
+                rh = np.atleast_1d(self.diagnostics["rhat"])
+            if "ess" in self.diagnostics and self.diagnostics["ess"] is not None:
+                ess = np.atleast_1d(self.diagnostics["ess"])
         params = {}
         for j, n in enumerate(self.names):
             e = {"mean": float(m[j]), "sd": float(s[j]), "q05": float(qs[0, j]),
                  "q50": float(qs[1, j]), "q95": float(qs[2, j])}
-            if rh is not None:
-                e["rhat"], e["ess"] = float(rh[j]), float(ess[j])
+            if rh is not None and j < rh.size:
+                e["rhat"] = float(rh[j])
+            if ess is not None and j < ess.size:
+                e["ess"] = float(ess[j])
             params[n] = e
         return {"engine": self.engine, "n_samples": int(self.samples.shape[0]),
                 "ess_weights": self.ess, "log_evidence": self.log_evidence, "params": params,

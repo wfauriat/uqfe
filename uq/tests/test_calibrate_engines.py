@@ -74,6 +74,11 @@ def test_ensemble_sampler(problem):
     post = ensemble_sampler(lp, n_walkers=24, n_steps=2500, seed=2)
     _close(post, mean, cov, 0.12, 0.12)
     assert 0.2 < post.diagnostics["acceptance"] < 0.8
+    s = post.summary()
+    for name in ("t0", "t1", "t2"):
+        assert "rhat" in s["params"][name] and "ess" in s["params"][name]
+        assert s["params"][name]["rhat"] < 1.05 and s["params"][name]["ess"] > 200
+    assert "rhat=" in str(post) and "ess=" in str(post)
 
 
 def test_hmc_linear_gaussian(problem):
@@ -201,3 +206,37 @@ def test_bimodal_smc_recovers_both_modes_and_plain_am_does_not():
     # SMC mode weights hold across seeds
     fr = [_mode_fraction(tempered_smc(T, 1500, seed=s)) for s in (21, 22)]
     assert all(abs(f - 0.7) < 0.07 for f in fr)
+
+
+def test_narrow_posterior_map_start_and_laplace_eval_logp():
+    rng = np.random.default_rng(12)
+    # Posterior ~70x narrower than prior in z
+    lg = LinearGaussian(rng.standard_normal((4, 2)) * 70.0, [0.0, 0.0], [1.0, 1.0], sigma=1.0)
+    y, _ = lg.simulate(rng)
+    fwd = ForwardMap(lg.forward_fn(), lg.space, jacobian=lg.jacobian_fn())
+    lp = LogPosterior(fwd, y, NoiseModel.iid(1.0))
+    mean, cov = lg.posterior(y)
+    for post in (
+        adaptive_metropolis(lp, n_samples=2000, n_chains=4, seed=0),
+        ensemble_sampler(lp, n_walkers=16, n_steps=2000, seed=0),
+        hmc(lp, n_samples=400, n_warmup=300, n_chains=3, n_leapfrog=5, seed=0),
+    ):
+        _close(post, mean, cov, 0.2, 0.25)
+        s = post.summary()
+        assert all(v["rhat"] < 1.05 for v in s["params"].values())
+
+    # O4: laplace skips bulk logpdf_z evaluations by default, and supports eval_logp=True
+    calls = {"n": 0}
+    orig = lp.logpdf_z
+
+    def counted_logpdf_z(Z):
+        calls["n"] += np.atleast_2d(Z).shape[0]
+        return orig(Z)
+
+    lp.logpdf_z = counted_logpdf_z
+    la_fast = laplace(lp, n_samples=500, seed=0)
+    n_fast = calls["n"]
+    assert la_fast.logp.shape == (500,) and np.all(np.isnan(la_fast.logp))
+    calls["n"] = 0
+    la_full = laplace(lp, n_samples=500, seed=0, eval_logp=True)
+    assert calls["n"] == n_fast + 500 and np.all(np.isfinite(la_full.logp))

@@ -13,7 +13,7 @@ __all__ = ["adaptive_metropolis", "ensemble_sampler", "hmc"]
 
 
 def adaptive_metropolis(target: Target, n_samples: int = 5000, n_chains: int = 4,
-                        n_burn: int | None = None, x0=None, seed=0, adapt_start: int = 200,
+                        n_burn: int | None = None, x0="map", seed=0, adapt_start: int = 200,
                         update_every: int = 20, eps: float = 1e-8, init_scale: float = 0.1,
                         thin: int = 1) -> Posterior:
     """Adaptive Metropolis (Haario, Saksman, Tamminen 2001), independent chains run in lockstep.
@@ -64,7 +64,7 @@ def adaptive_metropolis(target: Target, n_samples: int = 5000, n_chains: int = 4
 
 
 def ensemble_sampler(target: Target, n_walkers: int | None = None, n_steps: int = 2000,
-                     n_burn: int | None = None, a: float = 2.0, x0=None, seed=0,
+                     n_burn: int | None = None, a: float = 2.0, x0="map", seed=0,
                      thin: int = 1) -> Posterior:
     """Goodman-Weare affine-invariant ensemble sampler (stretch move), vectorised.
 
@@ -80,7 +80,7 @@ def ensemble_sampler(target: Target, n_walkers: int | None = None, n_steps: int 
     W = n_walkers or max(4 * d, 16)
     W += W % 2
     n_burn = n_steps // 2 if n_burn is None else n_burn
-    if x0 is not None and np.ndim(x0) == 1:  # a single point: small ball around it
+    if x0 is not None and not isinstance(x0, str) and np.ndim(x0) == 1:  # single point: ball
         X = np.asarray(x0, dtype=float) + 1e-3 * rng.standard_normal((W, d))
     else:
         X = initial_points(target, W, x0, rng)
@@ -129,7 +129,7 @@ def _leapfrog(target: Target, Q, P, eps: float, n_steps: int, minv: np.ndarray):
 
 def hmc(target: Target, n_samples: int = 1000, n_warmup: int = 500, n_chains: int = 4,
         n_leapfrog: int = 20, step_size: float | None = None, target_accept: float = 0.8,
-        adapt_mass: bool = True, x0=None, seed=0, jitter: float = 0.2,
+        adapt_mass: bool = True, x0="map", seed=0, jitter: float = 0.2,
         max_energy_error: float = 1000.0) -> Posterior:
     """Hamiltonian Monte Carlo with leapfrog integration, chains run in lockstep.
 
