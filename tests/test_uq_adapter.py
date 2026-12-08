@@ -21,7 +21,7 @@ from uqkit.exec import LocalPoolExecutor, SerialExecutor, Study  # noqa: E402
 from uqkit.reduce import FieldPCA  # noqa: E402
 from uqkit.surrogate import FieldSurrogate, GaussianProcess  # noqa: E402
 
-from ufe.uq import CylinderModel  # noqa: E402
+from ufe.uq import CylinderModel, default_space  # noqa: E402
 
 
 def test_model_protocol_and_picklability():
@@ -135,8 +135,53 @@ def test_core_ufe_does_not_import_uqkit():
     import sys
 
     code = (
-        "import sys, ufe, ufe.runner, ufe.qoi, ufe.cases, ufe.solvers; "
+        "import sys, ufe, ufe.runner, ufe.qoi, ufe.cases, ufe.solvers, ufe.mesh; "
         "assert not any(m == 'uqkit' or m.startswith('uqkit.') for m in sys.modules)"
     )
     proc = subprocess.run([sys.executable, "-c", code], check=False, capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
+
+
+def test_geometry_uq_model_surrogate_fail_guard_and_fd_forward_map(tmp_path):
+    """S4 + S6 integration: morphed geometry parameters in CylinderModel, fixed template FieldSpecs,
+    MESH_FAIL corner handling, and ForwardMap central-FD Jacobian fallback."""
+    sp_default_geo = default_space("steady", include_geometry=True)
+    assert tuple(sp_default_geo.names[3:]) == ("R", "cy", "aspect", "angle")
+
+    space = ParamSpace(
+        (
+            Param("Ubar", Uniform(0.16, 0.24), role=Role.CALIBRATE),
+            Param("R", Uniform(0.04, 0.06), role=Role.CALIBRATE),
+            Param("cy", Uniform(0.16, 0.25), role=Role.CALIBRATE),
+            Param("aspect", Uniform(0.8, 1.3), role=Role.UNCERTAIN, nominal=1.0),
+            Param("angle", Uniform(-0.25, 0.25), role=Role.UNCERTAIN, nominal=0.0),
+        )
+    )
+    model = CylinderModel(mode="steady", level="level0", space=space, fields=("vel", "p", "omega"))
+    assert not callable(getattr(model, "gradient", None))
+
+    # Pickle round-trip preserves gradient=None and template FieldSpecs
+    m_pickled = pickle.loads(pickle.dumps(model))
+    assert not callable(getattr(m_pickled, "gradient", None))
+    assert m_pickled.field_specs["vel"].mesh_id == model.field_specs["vel"].mesh_id
+
+    # Run 6 geometry-varying samples and fit consistent-M1 weighted POD + GP field surrogate
+    ds = Study(model, Sobol(), tmp_path / "geo_study", seed=11).run(SerialExecutor(), n=6)
+    assert ds.n == 6 and int((ds.status == Status.OK).sum()) == 6
+    fs = FieldSurrogate(FieldPCA(), GaussianProcess, rank=3).fit(ds.U, ds.fields["vel"], ds.field_specs["vel"])
+    pred = fs.predict_field(ds.U[:2])
+    assert pred.shape == ds.fields["vel"][:2].shape and np.all(np.isfinite(pred))
+
+    # ForwardMap cleanly falls back to central FD over morphed meshes when geometry parameters are calibrated
+    fwd = ForwardMap(model, output=("cd", "cl"))
+    assert not fwd.has_analytic_jacobian
+    theta_cal = np.array([0.20, 0.05, 0.20])
+    J = fwd.jacobian(theta_cal)
+    assert J.shape == (2, 3) and np.all(np.isfinite(J))
+    assert J[0, 1] > 0.0  # larger R increases confinement drag cd at Re ~ 20
+    assert J[1, 2] < 0.0  # moving cylinder upward toward upper wall shifts steady lift cl negative
+
+    # Out-of-domain overlapping geometry sample returns Status.MESH_FAIL cleanly
+    res_fail = model.evaluate(np.array([0.20, 0.06, 0.04, 1.0, 0.0]))
+    assert res_fail.status == Status.MESH_FAIL
+    assert "overlaps" in res_fail.meta.get("message", "")

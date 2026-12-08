@@ -187,7 +187,7 @@ Each WP gets a self-contained spec (inputs, outputs, interfaces, tests, definiti
 | S1 | Package the prototype (`src/ufe`), `pytest`, config-hash run identity, status codes (CFL blow-up etc.), restart states | everything else builds on it; cheap | one-command toy run; failures reported, not NaN |
 | S2 | FE hardening: curved P2 boundary (isoparametric map), verification ladder (Poisson/Stokes MMS, Kovasznay, Taylor–Green), `k`-parametrised spaces | removes the known 2 % geometry error; trust | orders verified; DFG QoIs inside bands on two levels |
 | S3 | **Steady Newton solver** + sensitivities + linear stability — **done** (spec + outcome: `docs/specs/S3_SPEC.md`) | smooth UQ slice 1, derivatives | DFG 2D-1 reproduced; Newton quadratic convergence |
-| S4 | Case spec + parametric cylinder family: template mesh, **harmonic-extension deformation**, mesh-quality guards, tag registry | fixed-length samples for geometry UQ | same connectivity over the parameter box; smooth QoIs on 1-D sweeps (Re, R, cy) |
+| S4 | Case spec + parametric cylinder family: template mesh, **harmonic-extension deformation**, mesh-quality guards, tag registry — **done** (`docs/specs/S4_SPEC.md`, `docs/verification/S4_STUDY.md`) | fixed-length samples for geometry UQ | same connectivity over the parameter box; smooth QoIs on 1-D sweeps (Re, R, cy) |
 | S5 | QoI & field extraction: forces, St fit, phase-invariant outputs (mean, RMS, harmonic amplitude fields, phase-locked snapshots), `FieldSpec` with mass matrix — **done** (`docs/specs/S5_S6_SPEC.md`) | what UQ consumes | outputs smooth along a Re sweep |
 | S6 | Model adapter implementing the UQ contract (`Model`, `Result`, status) + first real Dataset on `ufe` — **done** (`docs/specs/S5_S6_SPEC.md`, `docs/verification/S6_STUDY.md`) | integration slice | UQ library runs a study on solver data |
 | S7 | Efficiency items parked in §2 (only if blocking) | | |
@@ -414,5 +414,42 @@ Safeguards: disjoint directories, spec §9 working agreement, per-WP short repor
   agreement to 4–5 digits between level-0 GP SMC (1.4 s) and direct level-0 FE Laplace with exact S3 Jacobians (45.7 s).
 * **Tests**: 66 fast `ufe` tests green, `ruff` clean. Note for Track U: `uqkit.calibrate.optim.laplace` evaluates
   `target.logpdf_z(Z)` on all `n_samples` Laplace draws (expensive on direct FE models unless `n_samples` is small).
-* **Remaining**: S4 (template mesh + harmonic-extension deformation for geometry UQ), U6–U7 (and optional O1–O4 fix
-  round), merging `feat/s5-s6` into `uqfe` after review.
+* **Remaining**: U6–U7 (and optional O1–O4 fix round), unsteady geometry UQ campaign on demand, merging `feat/s5-s6`
+  into `uqfe` after review.
+
+### A.14 S4 done on feature branch `feat/s5-s6` (2026-12-08) — core solver track S1–S6 complete
+
+* **Done** (spec + outcome `docs/specs/S4_SPEC.md`; study report `docs/verification/S4_STUDY.md`,
+  `benchmarks/s4_geometry_study.py`):
+  * **Curves & provenance (`ufe.mesh.core`)**: `Ellipse(cx, cy, rx, ry, angle)` with exact closed-form parametric
+    chord-midpoint projection and safeguarded Newton distance ($O(h^4)$ isoparametric P2 area verified); `Mesh` tracks
+    `template_id` across morphed samples while keeping all existing `Circle` `mesh_id` digests bit-identical.
+  * **Stiffened harmonic-extension morphing & guards (`ufe.mesh.morph`)**: pre-factorised P1 `HarmonicMorpher` on
+    $\Omega_0$ with obstacle-facet distance stiffening $\kappa(\mathbf{x}_0) = 1 + \ell_0 / \max(d_{\text{obs}}, d_{\min})$
+    (17 ms setup once per worker, **0.32 ms/sample** solve; optional `wall_slide=True`), analytic rotated-ellipse
+    clearance guard, and `MeshQuality` checks (`min_angle_deg >= 10°`, `min_det_ratio >= 0.05` across quadrature + P2
+    nodes on curved cells) mapping violations to `Status.MESH_FAIL`.
+  * **Declarative case spec & tag registry (`ufe.cases.spec`, `cylinder_channel`)**: `TagSpec`, `ParamSpec`, `CaseSpec`,
+    `register_family`; parametric geometry `(L, H, cx, cy, R, aspect, angle)` (`D = 2R`, $r_x = R\sqrt{\text{aspect}}$,
+    $r_y = R/\sqrt{\text{aspect}}$); schema bumped `ufe.run/3` → `ufe.run/4` (`/1..3` readable); `ufe.uq.CylinderModel`
+    extended to all 7 geometry + 3 physics parameters (template-mesh `FieldSpec`s; `ForwardMap` central-FD fallback when
+    geometry parameters are calibrated).
+* **Key results (`S4_STUDY.md`)**:
+  * Morphed (`nv = 1,568` fixed) vs fresh DistMesh (`nv = 1,497..1,618` varying) across `R ∈ [0.038, 0.065]` agrees to
+    **$\le 0.018\%$** on $C_D$ and **$\le 0.075\%$** on $L_a$.
+  * S3 linear stability on S4 morphed meshes measures the Hopf bifurcation shift with obstacle aspect ratio:
+    `aspect = 0.80 → Re_c = 39.99`, `aspect = 1.00 → Re_c = 48.68`, `aspect = 1.30 → Re_c = 64.92` (fixed an inner
+    secant-shift `n_eig=1` residual check in `critical_reynolds`).
+  * 5-D `(Ubar, R, cy, aspect, angle)` steady campaign: **64/64 OK in 32.1 s** on 6 warm workers (`2.71 s/run`);
+    consistent-`M1` template-mesh field surrogates (rank 8) achieve 5-fold CV $Q^2 =$ **0.9982** (`vel`), **0.9959**
+    (`p`), **0.9879** (`omega`); scalar $Q^2 =$ **0.9975** (`dp`), **0.9937** (`cd`), **0.9914** (`La`), **0.9223**
+    (`cl`, `cov90 = 0.953`, interaction between `aspect` and `angle` captured by total Sobol indices); wide-box stress
+    test records `9/16 OK` and `7/16 MESH_FAIL` cleanly as data.
+* **Tests & companion theory**: 72 fast `ufe` tests green, `uqkit` suite green, `ruff` clean; `docs/theory/theory.tex`
+  (and `theory.pdf`) + Part 4 of `docs/theory/checks/code_consistency.py` updated for S4.
+* **Provenance & pending verification**: S4 was implemented by a separate (Gemini) session that ran out of quota during
+  its own verification pass. The results and test/lint statuses above are as that session reported them; nobody has
+  re-run them independently yet. **A final verification pass is warranted before merging into `uqfe`.** It should
+  re-run the fast `ufe` and `uqkit` suites and `ruff`, re-run `benchmarks/s4_geometry_study.py` against the
+  `S4_STUDY.md` figures, run `code_consistency.py` Part 4, check that the `ufe.run/1..3` configs still load, and check
+  that the `Circle` `mesh_id` digests have not changed.

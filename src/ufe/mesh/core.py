@@ -8,7 +8,7 @@ from functools import cached_property
 
 import numpy as np
 
-__all__ = ["Circle", "Mesh", "MeshError"]
+__all__ = ["Circle", "Curve", "Ellipse", "Mesh", "MeshError"]
 
 
 class MeshError(ValueError):
@@ -23,6 +23,10 @@ class Circle:
     cy: float
     r: float
 
+    def __post_init__(self) -> None:
+        if not (np.isfinite(self.r) and self.r > 0):
+            raise MeshError(f"circle radius must be positive, got {self.r}")
+
     def project(self, x: np.ndarray) -> np.ndarray:
         """Radial projection of points ``(n, 2)`` onto the circle (maps a chord midpoint to the arc midpoint)."""
         c = np.array([self.cx, self.cy])
@@ -34,21 +38,92 @@ class Circle:
         return np.abs(np.hypot(x[:, 0] - self.cx, x[:, 1] - self.cy) - self.r)
 
 
+@dataclass(frozen=True)
+class Ellipse:
+    """Exact boundary curve: ellipse of centre ``(cx, cy)``, semi-axes ``(rx, ry)`` and CCW rotation ``angle`` (rad)."""
+
+    cx: float
+    cy: float
+    rx: float
+    ry: float
+    angle: float = 0.0
+
+    def __post_init__(self) -> None:
+        if not (np.isfinite(self.rx) and np.isfinite(self.ry) and self.rx > 0 and self.ry > 0):
+            raise MeshError(f"ellipse semi-axes must be positive, got rx={self.rx}, ry={self.ry}")
+
+    def project(self, x: np.ndarray) -> np.ndarray:
+        """Parametric radial projection of points ``(n, 2)`` onto the ellipse.
+
+        Maps the chord midpoint between ``phi_1`` and ``phi_2`` onto the exact parametric arc midpoint
+        ``(phi_1 + phi_2) / 2`` in closed form, and reduces identically to :meth:`Circle.project` when ``rx == ry``.
+        """
+        pts = np.asarray(x, float)
+        ca, sa = float(np.cos(self.angle)), float(np.sin(self.angle))
+        dx, dy = pts[:, 0] - self.cx, pts[:, 1] - self.cy
+        tx = ca * dx + sa * dy
+        ty = -sa * dx + ca * dy
+        phi = np.arctan2(ty / self.ry, tx / self.rx)
+        ex, ey = self.rx * np.cos(phi), self.ry * np.sin(phi)
+        return np.column_stack([self.cx + ca * ex - sa * ey, self.cy + sa * ex + ca * ey])
+
+    def distance(self, x: np.ndarray) -> np.ndarray:
+        """Orthogonal Euclidean distance from points ``(n, 2)`` to the ellipse (quadrant-reduced safeguarded Newton)."""
+        pts = np.asarray(x, float)
+        ca, sa = float(np.cos(self.angle)), float(np.sin(self.angle))
+        dx, dy = pts[:, 0] - self.cx, pts[:, 1] - self.cy
+        u = np.abs(ca * dx + sa * dy)
+        v = np.abs(-sa * dx + ca * dy)
+        lo = np.zeros_like(u)
+        hi = np.full_like(u, 0.5 * np.pi)
+        phi = np.arctan2(v / self.ry, u / self.rx)
+        c2 = self.rx ** 2 - self.ry ** 2
+        tol_f = 1e-15 * (self.rx ** 2 + self.ry ** 2)
+        for _ in range(25):
+            sp_, cp_ = np.sin(phi), np.cos(phi)
+            f = -self.rx * u * sp_ + self.ry * v * cp_ + c2 * sp_ * cp_
+            done = np.abs(f) <= tol_f
+            if np.all(done):
+                break
+            lo = np.where((f > 0.0) & ~done, phi, lo)
+            hi = np.where((f < 0.0) & ~done, phi, hi)
+            fp = -self.rx * u * cp_ - self.ry * v * sp_ + c2 * (cp_ ** 2 - sp_ ** 2)
+            safe = np.abs(fp) > 1e-30
+            cand = phi - np.where(safe, f / np.where(safe, fp, 1.0), 0.0)
+            in_bracket = safe & (cand > lo) & (cand < hi)
+            phi = np.where(done, phi, np.where(in_bracket, cand, 0.5 * (lo + hi)))
+        ex, ey = self.rx * np.cos(phi), self.ry * np.sin(phi)
+        return np.hypot(u - ex, v - ey)
+
+
+Curve = Circle | Ellipse
+
+
+def _curve_digest_entry(c: Curve) -> tuple:
+    if isinstance(c, Circle):
+        return (c.cx, c.cy, c.r)
+    if isinstance(c, Ellipse):
+        return ("ellipse", c.cx, c.cy, c.rx, c.ry, c.angle)
+    raise TypeError(f"unsupported curve descriptor {type(c)!r}")
+
+
 @dataclass(eq=False)
 class Mesh:
     """Conforming triangle mesh.
 
     ``points (nv, 2)``, counter-clockwise ``cells (nt, 3)``, boundary ``facets (nf, 2)`` (vertex pairs) with string
-    ``facet_tags (nf,)``, and ``curves``: tag -> exact curve for curved boundaries.  Topology convention: local edge
-    ``i`` of a cell is opposite its vertex ``i``, i.e. ``(v1, v2), (v2, v0), (v0, v1)``; global edges are numbered in
-    increasing order of the key ``min(v) * nv + max(v)``.
+    ``facet_tags (nf,)``, ``curves``: tag -> exact curve for curved boundaries, and ``template_id``: digest of the
+    reference template mesh (equal to ``mesh_id`` for an undeformed mesh, and preserved across morphed geometry
+    samples).  Topology convention: local edge ``i`` of a cell is opposite its vertex ``i``, i.e.
+    ``(v1, v2), (v2, v0), (v0, v1)``; global edges are numbered in increasing order of ``min(v) * nv + max(v)``.
     """
 
     points: np.ndarray
     cells: np.ndarray
     facets: np.ndarray
     facet_tags: np.ndarray
-    curves: dict[str, Circle] = field(default_factory=dict)
+    curves: dict[str, Curve] = field(default_factory=dict)
+    template_id: str | None = None
 
     def __post_init__(self) -> None:
         self.points = np.ascontiguousarray(self.points, dtype=float)
@@ -56,12 +131,16 @@ class Mesh:
         self.facets = np.ascontiguousarray(self.facets, dtype=np.int64).reshape(-1, 2)
         self.facet_tags = np.asarray(self.facet_tags, dtype=str)
         self.validate()
+        if self.template_id is None:
+            self.template_id = self.mesh_id
 
     # -- checks ------------------------------------------------------------------------------------------------
     def validate(self) -> None:
         P, T = self.points, self.cells
         if P.ndim != 2 or P.shape[1] != 2 or T.ndim != 2 or T.shape[1] != 3:
             raise MeshError("points must be (nv, 2) and cells (nt, 3)")
+        if not np.all(np.isfinite(P)):
+            raise MeshError("mesh points contain non-finite coordinates")
         if T.min() < 0 or T.max() >= len(P):
             raise MeshError("cell vertex index out of range")
         if np.any(self.signed_area2 <= 0):
@@ -157,25 +236,47 @@ class Mesh:
             h.update(f"{a.dtype.str}|{a.shape}|".encode())
             h.update(np.ascontiguousarray(a).tobytes())
         h.update("|".join(self.facet_tags.tolist()).encode())
-        h.update(repr(sorted((k, (c.cx, c.cy, c.r)) for k, c in self.curves.items())).encode())
+        h.update(repr(sorted((k, _curve_digest_entry(c)) for k, c in self.curves.items())).encode())
         return h.hexdigest()[:16]
 
     def save(self, path) -> None:
-        curves = np.array([[c.cx, c.cy, c.r] for c in self.curves.values()]).reshape(-1, 3)
+        all_circles = all(isinstance(c, Circle) for c in self.curves.values())
+        if all_circles:
+            curves = np.array([[c.cx, c.cy, c.r] for c in self.curves.values()], dtype=float).reshape(-1, 3)
+            extra = {}
+        else:
+            rows, kinds = [], []
+            for c in self.curves.values():
+                if isinstance(c, Circle):
+                    rows.append([c.cx, c.cy, c.r, c.r, 0.0])
+                    kinds.append("circle")
+                else:
+                    rows.append([c.cx, c.cy, c.rx, c.ry, c.angle])
+                    kinds.append("ellipse")
+            curves = np.array(rows, dtype=float).reshape(-1, 5)
+            extra = {"curve_kinds": np.array(kinds, dtype=str)}
         np.savez(path, points=self.points, cells=self.cells, facets=self.facets, facet_tags=self.facet_tags,
-                 curve_tags=np.array(list(self.curves), dtype=str), curves=curves, mesh_id=self.mesh_id)
+                 curve_tags=np.array(list(self.curves), dtype=str), curves=curves, mesh_id=self.mesh_id,
+                 template_id=self.template_id, **extra)
 
     @classmethod
     def load(cls, path) -> Mesh:
         z = np.load(path, allow_pickle=False)
-        curves = {str(t): Circle(*map(float, c)) for t, c in zip(z["curve_tags"], z["curves"], strict=True)}
-        m = cls(z["points"], z["cells"], z["facets"], z["facet_tags"], curves)
+        curves: dict[str, Curve] = {}
+        if "curve_kinds" in z:
+            for t, kind, row in zip(z["curve_tags"], z["curve_kinds"], z["curves"], strict=True):
+                vals = list(map(float, row))
+                curves[str(t)] = Circle(vals[0], vals[1], vals[2]) if str(kind) == "circle" else Ellipse(*vals)
+        else:
+            curves = {str(t): Circle(*map(float, c)) for t, c in zip(z["curve_tags"], z["curves"], strict=True)}
+        tid = str(z["template_id"]) if "template_id" in z else None
+        m = cls(z["points"], z["cells"], z["facets"], z["facet_tags"], curves, template_id=tid)
         if str(z["mesh_id"]) != m.mesh_id:
             raise MeshError(f"{path}: stored mesh_id {z['mesh_id']} does not match the content ({m.mesh_id})")
         return m
 
     @classmethod
-    def from_triangulation(cls, points, cells, tagger, curves=None) -> Mesh:
+    def from_triangulation(cls, points, cells, tagger, curves=None, template_id: str | None = None) -> Mesh:
         """Build from points/cells; ``tagger(a, b) -> array of str`` tags boundary edges from their end points."""
         points = np.asarray(points, float)
         cells = np.asarray(cells, np.int64)
@@ -186,4 +287,4 @@ class Mesh:
         tags = np.asarray(tagger(points[f[:, 0]], points[f[:, 1]]), dtype=str)
         if np.any(tags == ""):
             raise MeshError(f"{int(np.sum(tags == ''))} boundary edge(s) could not be tagged")
-        return cls(points, cells, f, tags, dict(curves or {}))
+        return cls(points, cells, f, tags, dict(curves or {}), template_id=template_id)

@@ -1,6 +1,7 @@
 """Consistency checks between the mathematics stated in docs/theory/theory.tex and the code: part 1 on the frozen
 prototype toy/, part 2 on the solver package src/ufe (isoparametric geometry, curved-cell operators, steady solver),
-part 3 on the S3 additions (Newton Jacobian, parametric sensitivities, linear stability).
+part 3 on the S3 additions (Newton Jacobian, parametric sensitivities, linear stability), part 4 on the S4 additions
+(declarative case spec & tag registry, Ellipse curved geometry, stiffened harmonic-extension mesh morphing).
 
 Run (repository root):  unset PYTHONPATH; OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
     .venv/bin/python docs/theory/checks/code_consistency.py
@@ -393,3 +394,46 @@ print(f"[S3 Re = 100, steady branch] stages {r100.stages!r}, final |R_F| {r100.r
       f"{ep100.leading:.4f} (stable = {ep100.stable}); C_D = {S3.qoi(r100.forces, r100.p)['cd']:.4f} on the unstable branch "
       f"({r100.iterations} Newton iterations)")
 print(f"[S3 part 3 wall time] {time.time() - t_part3:.0f} s")
+
+# =====================================================================================================================
+# Part 4 (S4): CaseSpec tag registry, Ellipse curved boundary, and stiffened harmonic-extension mesh morphing.
+# =====================================================================================================================
+from ufe.cases import FAMILIES, get_case_spec  # noqa: E402
+from ufe.cases.cylinder_channel import make_mesh_with_quality, template_mesh  # noqa: E402
+from ufe.mesh import Ellipse, HarmonicMorpher, rectangle  # noqa: E402
+
+# 23. Ellipse parametric chord-midpoint projection and distance
+ell4 = Ellipse(0.22, 0.19, 0.07, 0.04, angle=0.38)
+ca4, sa4 = np.cos(ell4.angle), np.sin(ell4.angle)
+phi_a = np.linspace(-2.0, 2.0, 32)
+phi_b = phi_a + 0.15
+pa = np.column_stack([ell4.cx + ca4 * ell4.rx * np.cos(phi_a) - sa4 * ell4.ry * np.sin(phi_a),
+                      ell4.cy + sa4 * ell4.rx * np.cos(phi_a) + ca4 * ell4.ry * np.sin(phi_a)])
+pb = np.column_stack([ell4.cx + ca4 * ell4.rx * np.cos(phi_b) - sa4 * ell4.ry * np.sin(phi_b),
+                      ell4.cy + sa4 * ell4.rx * np.cos(phi_b) + ca4 * ell4.ry * np.sin(phi_b)])
+pm_exact = np.column_stack([ell4.cx + ca4 * ell4.rx * np.cos(0.5 * (phi_a + phi_b)) - sa4 * ell4.ry * np.sin(0.5 * (phi_a + phi_b)),
+                            ell4.cy + sa4 * ell4.rx * np.cos(0.5 * (phi_a + phi_b)) + ca4 * ell4.ry * np.sin(0.5 * (phi_a + phi_b))])
+pm_proj = ell4.project(0.5 * (pa + pb))
+print(f"[S4 Ellipse] max |project(chord_mid) - arc_mid| = {np.max(np.abs(pm_proj - pm_exact)):.1e}; "
+      f"max distance(projected) = {np.max(ell4.distance(pm_proj)):.1e}")
+
+# 24. HarmonicMorpher invariants: zero, rigid translation (non-uniform kappa), affine map (uniform kappa)
+tmpl4 = template_mesh(MeshConfig(level="level0"))
+morph4 = HarmonicMorpher(tmpl4, stiff_tags=("cylinder",), stiff_power=1.0)
+d_zero = morph4.displacement({})
+shift4 = np.array([0.05, -0.03])
+d_tr4 = morph4.displacement({t: shift4 for t in tmpl4.tags})
+m_r4 = rectangle(5, 4, 0.0, 2.0, 0.0, 1.0, jitter=0.15)
+morph_u4 = HarmonicMorpher(m_r4, stiff_tags=(), stiff_power=0.0)
+aff4 = lambda x: x @ np.array([[0.07, -0.02], [0.03, -0.04]]).T + np.array([0.1, -0.05])  # noqa: E731
+d_aff4 = morph_u4.displacement({t: aff4 for t in m_r4.tags})
+print(f"[S4 HarmonicMorpher] l0={morph4.stiff_scale:.5f}, d_min={morph4.stiff_floor:.5f}; "
+      f"|d(0)|={np.max(np.abs(d_zero)):.1e}; translation err={np.max(np.abs(d_tr4 - shift4)):.1e}; "
+      f"uniform-kappa affine err={np.max(np.abs(d_aff4 - aff4(m_r4.points))):.1e}")
+
+# 25. CaseSpec tag registry and fixed-topology invariance across circle/ellipse/channel deformations
+cs4 = get_case_spec(FAMILIES, "cylinder_channel")
+m_e4, q_e4 = make_mesh_with_quality(MeshConfig(level="level0", geometry={"R": 0.06, "cy": 0.16, "aspect": 1.35, "angle": -0.3, "H": 0.44}))
+print(f"[S4 CaseSpec & morph] tags={cs4.tag_names}, geom_params={cs4.geometry_params}; "
+      f"same connectivity={np.array_equal(m_e4.cells, tmpl4.cells)}, same template_id={m_e4.template_id == tmpl4.template_id}, "
+      f"min_angle={q_e4.min_angle_deg:.2f} deg, min_det_ratio={q_e4.min_det_ratio:.3f}")

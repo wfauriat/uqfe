@@ -216,3 +216,38 @@ To formalise PLAN D1 ("Case = declarative, serialisable config; case families ar
 | s4.5 | Fixed topology & accuracy: across 1-D sweeps in `R ∈ [0.035, 0.065]`, `cy ∈ [0.15, 0.26]`, `aspect ∈ [0.7, 1.4]`, `angle ∈ [-0.35, 0.35]`, and `H ∈ [0.36, 0.46]`, all samples share `nv`, `nt`, `cells`, and `template_id`; steady QoIs vary smoothly ($C_L$ flips sign across $c_y = H/2$ and across $\alpha = 0$), and circular morphed QoIs agree with fresh `morph=False` DistMesh solves within $< 0.2\%$ on $C_D$ and $< 0.5\%$ on $\Delta p, L_a$ |
 | s4.6 | `ufe.uq.CylinderModel` geometry UQ integration: multi-parameter `(Ubar, R, cy, aspect, angle)` `Study` runs cleanly on `LocalPoolExecutor`, builds consistent-`M1` weighted `FieldPCA` + `GaussianProcess` field surrogates with high 5-fold CV $Q^2$, handles corner `MESH_FAIL` samples as data, and supports `ForwardMap` FD Jacobians when geometry parameters are active |
 | s4.7 | Fast test suite green (`ruff` clean); study report `docs/verification/S4_STUDY.md` (`benchmarks/s4_geometry_study.py`), `PLAN.md`, `README.md`, and `docs/theory/theory.tex` updated |
+
+---
+
+## 7. Outcome (2026-12-08, branch `feat/s5-s6`)
+
+* **S4 done** (`tests/test_s4_morph.py`, `tests/test_uq_adapter.py`, `benchmarks/s4_geometry_study.py`,
+  `docs/verification/S4_STUDY.md`):
+  * **s4.1 (`Ellipse` & provenance):** `ufe.mesh.Ellipse` implements closed-form parametric midpoint projection
+    (`distance <= 6e-17`) and quadrant-reduced safeguarded Newton Euclidean distance; isoparametric `P2` elliptical
+    annulus area converges at $O(h^4)$ (`rate > 3.8`); `Mesh` carries `template_id` across morphed samples and `.npz`
+    save/load while keeping all existing `Circle` `mesh_id` digests bit-identical.
+  * **s4.2 (`HarmonicMorpher`):** pre-factorised `P1` stiffened harmonic extension in `ufe.mesh.morph` with
+    auto-scaled obstacle-facet distance stiffening (`l0 = 0.05`, `d_min = 0.00204` on `level0`), optional tangential
+    wall sliding (`wall_slide=True`), exact zero / rigid-translation / uniform-$\kappa$ affine reproduction to
+    $\le 10^{-13}$, and `0.32 ms` per-sample solve time.
+  * **s4.3 (Mesh-quality guards):** pre-morph rotated-ellipse clearance check ($e_x, e_y$) and post-morph `MeshQuality`
+    guards (`n_inverted`, `min_angle_deg >= 10°`, `min_det_ratio >= 0.05` across degree-5 quadrature + all 6 `P2`
+    Lagrange nodes on curved cells) raise `MeshError` and map 1-to-1 to `Status.MESH_FAIL`.
+  * **s4.4 (`CaseSpec` & tag registry):** `ufe.cases.spec` (`TagSpec`, `ParamSpec`, `CaseSpec`, `register_family`,
+    `get_case_spec`) and `cylinder_channel.CASE_SPEC` validate boundary tags and reject unknown geometry keys; config
+    schema bumped `ufe.run/3` → `ufe.run/4` (`/1..3` remain readable).
+  * **s4.5 (1-D sweeps, morphed vs DistMesh, and `Re_c` vs geometry):** across `R in [0.038, 0.065]`, fresh DistMesh
+    varies `nv` from `1,497` to `1,618`, whereas harmonic morphing keeps `nv = 1,568` fixed and matches fresh DistMesh
+    to **$\le 0.018\%$** on $C_D$ and **$\le 0.075\%$** on $L_a$. S3 linear stability on S4 morphed meshes measures the
+    Hopf onset shift with streamlining: `aspect = 0.80 -> Re_c = 39.99`, `aspect = 1.00 -> Re_c = 48.68`,
+    `aspect = 1.30 -> Re_c = 64.92`. (Also fixed an inner-shift `n_eig=1` ARPACK residual scaling edge case in
+    `ufe.solvers.stability.critical_reynolds` when the secant shift lands directly on $\lambda_1$.)
+  * **s4.6 (`ufe.uq.CylinderModel` 5-D geometry UQ study):** 64/64 `OK` samples over `(Ubar, R, cy, aspect, angle)` in
+    **32.1 s** on 6 warm workers (`2.71 s/run`); 5-fold CV $Q^2$: `dp` `0.9975`, `cd` `0.9937`, `La` `0.9914`, `cl`
+    `0.9223` (`cov90 = 0.953`, capturing the nonlinear `(aspect - 1) * angle` pitching-lift interaction); template-mesh
+    consistent-`M1` field surrogates (rank 8): `vel` **`0.9982`**, `p` **`0.9959`**, `omega` **`0.9879`**; wide-box
+    corner stress campaign records `9/16 OK` and `7/16 MESH_FAIL` cleanly as data; `ForwardMap` central-FD fallback
+    verified when geometry parameters are calibrated.
+  * **s4.7 (Suite & docs):** fast `ufe` + `uqkit` test suites green, `ruff` clean, `docs/theory/theory.tex/.pdf` and
+    Part 4 of `docs/theory/checks/code_consistency.py` updated.

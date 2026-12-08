@@ -138,7 +138,7 @@ def critical_reynolds(cfg, bracket: tuple[float, float] = (40.0, 60.0), tol: flo
         r = s.solve(x0=None if near is None else states[near], continuation_nu0=nu0)
         states[Re] = r.x
         shifts = S.default_shifts() if full else (1j * hist[-1][1].imag,)
-        ep = leading_eigenpairs(s, r, n_eig=3, shifts=shifts, v0=modes.get(near))
+        ep = leading_eigenpairs(s, r, n_eig=3 if full else 1, shifts=shifts, v0=modes.get(near))
         hist.append((Re, ep.leading))
         modes[Re] = ep.modes[:, 0]
         if progress:

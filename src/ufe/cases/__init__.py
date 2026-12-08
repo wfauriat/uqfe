@@ -1,16 +1,30 @@
-"""Case families (plugins) and named presets."""
+"""Case families (plugins), declarative specs, tag/parameter registries, and named presets."""
 
 from __future__ import annotations
 
+from typing import Any
+
 from ufe.cases import cylinder_channel
+from ufe.cases.spec import CaseSpec, ParamSpec, TagKind, TagSpec, get_case_spec, register_family
 from ufe.config import MeshConfig, NumericsConfig, PhysicsConfig, RunConfig
 
-__all__ = ["FAMILIES", "PRESETS", "cylinder_channel"]
+__all__ = [
+    "CaseSpec",
+    "FAMILIES",
+    "PRESETS",
+    "ParamSpec",
+    "TagKind",
+    "TagSpec",
+    "cylinder_channel",
+    "get_case_spec",
+    "register_family",
+]
 
-FAMILIES = {"cylinder_channel": cylinder_channel}
+FAMILIES: dict[str, Any] = {}
+register_family(FAMILIES, cylinder_channel)
 
 PRESETS = {
-    # DFG 2D-1: steady, Re = Ubar D / nu = 20 -- coupled steady solver (Picard-Oseen; S3 adds Newton)
+    # DFG 2D-1: steady, Re = Ubar D / nu = 20 -- coupled steady solver (Newton default since S3)
     "dfg-2d1": RunConfig(mesh=MeshConfig(), physics=PhysicsConfig(nu=1e-3, Ubar=0.2, ramp=0.0),
                          numerics=NumericsConfig(solver="steady", T=0.0)),
     # the same case time-marched to steady state with IPCS (the prototype's approach)

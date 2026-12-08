@@ -36,6 +36,7 @@ class RunResult:
     config: RunConfig
     config_hash: str
     mesh_id: str | None = None
+    template_id: str | None = None
     wall: float = 0.0
     n_steps: int = 0
     t_end: float = 0.0
@@ -54,8 +55,8 @@ class RunResult:
     def to_json(self) -> dict[str, Any]:
         summary = {k: (None if isinstance(v, float) and not np.isfinite(v) else v) for k, v in self.summary.items()}
         return dict(status=int(self.status), status_name=self.status.name, message=self.message,
-                    config_hash=self.config_hash, mesh_id=self.mesh_id, wall=self.wall, n_steps=self.n_steps,
-                    t_end=self.t_end, summary=summary, code_version=f"ufe-{ufe.__version__}")
+                    config_hash=self.config_hash, mesh_id=self.mesh_id, template_id=self.template_id, wall=self.wall,
+                    n_steps=self.n_steps, t_end=self.t_end, summary=summary, code_version=f"ufe-{ufe.__version__}")
 
 
 def summarise(history: dict[str, np.ndarray], D: float, Ubar: float, T: float) -> dict[str, float]:
@@ -91,8 +92,9 @@ def load_result(path: str) -> RunResult:
     fp = os.path.join(path, "fields.npz")
     fields = dict(np.load(fp)) if os.path.exists(fp) else {}
     summary = {k: (float("nan") if v is None else v) for k, v in r["summary"].items()}
-    return RunResult(Status(r["status"]), r["message"], cfg, r["config_hash"], r.get("mesh_id"), r["wall"],
-                     r["n_steps"], r["t_end"], hist, summary, path, fields=fields, checks=checks)
+    return RunResult(Status(r["status"]), r["message"], cfg, r["config_hash"], r.get("mesh_id"),
+                     r.get("template_id", r.get("mesh_id")), r["wall"], r["n_steps"], r["t_end"], hist, summary, path,
+                     fields=fields, checks=checks)
 
 
 def _vertex_frame(setup, U: np.ndarray, p: np.ndarray) -> np.ndarray:
@@ -142,6 +144,7 @@ def run(cfg: RunConfig, out_dir: str | None = None, restart: str | None = None, 
             raise ValueError(f"unknown case family {cfg.case!r} (have {sorted(FAMILIES)})")
         setup = family.setup(cfg)
         res.mesh_id = setup.mesh.mesh_id
+        res.template_id = setup.mesh.template_id
         s, nm, oc = setup.solver, cfg.numerics, cfg.outputs
         if nm.solver == "steady":
             q, sol = setup.solve_steady()
@@ -254,6 +257,10 @@ def run(cfg: RunConfig, out_dir: str | None = None, restart: str | None = None, 
             res.summary = summarise(res.history, setup.D, cfg.physics.Ubar, cfg.numerics.T)
         if cfl_v:
             res.summary["cfl_max"] = float(np.max(cfl_v))
+        mq = getattr(setup, "mesh_quality", None)
+        if mq is not None:
+            res.summary["min_angle_deg"] = float(mq.min_angle_deg)
+            res.summary["min_det_ratio"] = float(mq.min_det_ratio)
     if snaps["t"]:
         res.snapshots = {k: np.asarray(v) for k, v in snaps.items()}
     if path:

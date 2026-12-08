@@ -33,14 +33,17 @@
 [S3 dR_dnu] rel |dR_dnu - central FD in nu| = 1.4e-13; pressure rows 0.0e+00
 [S3 scale invariance, gamma=5] momentum rows R(gu, g^2p; g nu) vs g^2 R: 1.9e-16; continuity vs g R: 1.9e-16; J_uu(g) vs g J_uu: 3.0e-16; pressure columns / continuity rows unchanged: 0.0e+00
 [S3 Newton 2D-1] stages 'newton', 4 iterations, |R_F| history 1.7e-03, 4.0e-04, 2.5e-05, 9.5e-08, 1.0e-12; orders 1.92, 2.03, 2.05; reference |R_F(x_lift)| = 2.56e-02 (stop at 1e-10 x this + 1e-13)
-[S3 Newton vs Picard] Picard 22 iterations (final |R_F| 3.2e-14); max|U_N - U_P|/max|U_P| = 3.2e-10; relative QoI differences cd 4.2e-11, cl 7.4e-08, dp 4.7e-11; force magnitude |F| = 1.116e-02, |F_L| = 2.08e-05; wall 0.9 s vs 4.4 s (indicative)
+[S3 Newton vs Picard] Picard 22 iterations (final |R_F| 3.2e-14); max|U_N - U_P|/max|U_P| = 3.2e-10; relative QoI differences cd 4.2e-11, cl 7.4e-08, dp 4.7e-11; force magnitude |F| = 1.116e-02, |F_L| = 2.08e-05; wall 1.6 s vs 7.0 s (indicative)
 [S3 force derivative] |dF/dnu (Jacobian rows) - FD of forces_at along (dx, dnu)| / |dF| = 1.3e-13; boundary values of dx/dUbar = g_B/Ubar: 4.4e-16
 [S3 sensitivity cost] factorisations 1 (J at the converged state), back-solves 3 for 3 parameters
 [S3 identity nu d/dnu + Ubar d/dUbar] relative residual (w.r.t. |nu dq/dnu|): cd 1.5e-10, cl 3.2e-08, La 1.8e-09, dp 3.5e-10
 [S3 sensitivities vs FD of Newton solves] relative differences: nu: cd 5e-10 cl 2e-08 dp 2e-10 La 1e-09; Ubar: cd 9e-09 cl 3e-08 dp 3e-11 La 5e-09; tilt: cd 6e-10 cl 3e-10 dp 6e-10 La 9e-10
 [S3 sensitivities, Re = 20, level 0] dcd_dnu 2939.6, dcl_dnu 48.021, ddp_dnu 31.179, dLa_dnu -117.86, dcd_dUbar -14.698, dcl_dUbar -0.2401, ddp_dUbar 1.018, dLa_dUbar 0.58932, dcd_dtilt -0.11373, dcl_dtilt -0.87293, ddp_dtilt -0.0035223, dLa_dtilt -0.0024773
-[S3 mass_matrix] |M_uu - blockdiag(M2, M2)| = 0.0e+00; pressure rows/cols nnz 0; symmetric 2.7e-20; free unknowns 12964 = 11396 velocity + 1568 pressure: rank(M_FF) = 11396; finite eigenvalues on divergence-free velocities: 11396 - 1568 = 9828; infinite: 2 x 1568 (index 2), mapped to mu = 0 by shift-invert
-[S3 eigenpairs, Re = 45, shifts 0, i w_g, 2i w_g (w_g = 3.393)] lambda = -0.06973+3.33596i, -0.44604+0.00000i, -0.60645+0.00000i, -0.62730+0.00000i; residuals (independent) max 3.6e-14 (code: 3.6e-14); conjugate pairs max 3.6e-14; |D v_u| / |v_u| max 1.8e-17; stable = True; 10.5 s
-[S3 eigenvalue scale invariance, Re = 45] lambda(Ubar=1) = -0.348647+16.679789j, 5 lambda(Ubar=0.2) = -0.348647+16.679789j, relative difference 7.4e-11; single-shift vs three-shift leading eigenvalue 7.9e-17
+[S3 mass_matrix] |M_uu - blockdiag(M2, M2)| = 0.0e+00; pressure rows/cols nnz 0; symmetric 0.0e+00; free unknowns 12964 = 11396 velocity + 1568 pressure: rank(M_FF) = 11396; finite eigenvalues on divergence-free velocities: 11396 - 1568 = 9828; infinite: 2 x 1568 (index 2), mapped to mu = 0 by shift-invert
+[S3 eigenpairs, Re = 45, shifts 0, i w_g, 2i w_g (w_g = 3.393)] lambda = -0.06973+3.33596i, -0.44604+0.00000i, -0.60645+0.00000i, -0.62730+0.00000i; residuals (independent) max 3.5e-14 (code: 3.5e-14); conjugate pairs max 3.5e-14; |D v_u| / |v_u| max 1.0e-17; stable = True; 8.1 s
+[S3 eigenvalue scale invariance, Re = 45] lambda(Ubar=1) = -0.348647+16.679789j, 5 lambda(Ubar=0.2) = -0.348647+16.679789j, relative difference 7.4e-11; single-shift vs three-shift leading eigenvalue 3.2e-15
 [S3 Re = 100, steady branch] stages 'newton', final |R_F| 8.3e-16; lambda_1 = 0.5395+3.4282j (stable = False); C_D = 2.9405 on the unstable branch (9 Newton iterations)
-[S3 part 3 wall time] 35 s
+[S3 part 3 wall time] 41 s
+[S4 Ellipse] max |project(chord_mid) - arc_mid| = 5.6e-17; max distance(projected) = 4.5e-17
+[S4 HarmonicMorpher] l0=0.05000, d_min=0.00204; |d(0)|=0.0e+00; translation err=1.8e-16; uniform-kappa affine err=8.3e-17
+[S4 CaseSpec & morph] tags=('cylinder', 'inflow', 'outflow', 'wall'), geom_params=('cx', 'cy', 'R', 'aspect', 'angle', 'H', 'L'); same connectivity=True, same template_id=True, min_angle=24.82 deg, min_det_ratio=0.686

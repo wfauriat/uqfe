@@ -1,9 +1,11 @@
-"""``uqkit.core.Model`` adapter for ``ufe`` (S6).
+"""``uqkit.core.Model`` adapter for ``ufe`` (S6 + S4 geometry morphing).
 
 This is the sole integration boundary between ``ufe`` and ``uqkit``: importing core ``ufe`` never imports ``uqkit``.
 ``CylinderModel`` wraps ``cylinder_channel`` in either ``steady`` (Newton + optional S3 gradients and linear stability)
-or ``unsteady`` (IPCS + S5 phase-invariant QoIs and limit-cycle fields) mode, uses the per-worker operator cache in
-``ufe.cases.cylinder_channel`` for fast warm-worker evaluations, and maps ``ufe.Status`` 1-to-1 to ``uqkit.Status``.
+or ``unsteady`` (IPCS + S5 phase-invariant QoIs and limit-cycle fields) mode, supports both physics parameters
+(``Ubar``, ``nu``, ``tilt``) and fixed-topology morphed geometry parameters (``cx``, ``cy``, ``R``, ``aspect``,
+``angle``, ``H``, ``L``), uses the per-worker template/operator cache in ``ufe.cases.cylinder_channel``, and maps
+``ufe.Status`` 1-to-1 to ``uqkit.Status`` (including ``Status.MESH_FAIL`` on mesh-quality guard violations).
 """
 
 from __future__ import annotations
@@ -21,13 +23,32 @@ from ufe.config import RunConfig
 from ufe.qoi import field_grid
 from ufe.runner import run
 
-__all__ = ["CylinderModel", "DEFAULT_BOUNDS", "SUPPORTED_PARAMS", "default_space"]
+__all__ = [
+    "CylinderModel",
+    "DEFAULT_BOUNDS",
+    "GEOMETRY_PARAMS",
+    "PHYSICS_PARAMS",
+    "SUPPORTED_PARAMS",
+    "default_space",
+]
 
-SUPPORTED_PARAMS = ("Ubar", "nu", "tilt")
+PHYSICS_PARAMS = ("Ubar", "nu", "tilt")
+GEOMETRY_PARAMS = cylinder_channel.GEOMETRY_PARAMS
+SUPPORTED_PARAMS = PHYSICS_PARAMS + GEOMETRY_PARAMS
+
+_GEO_BOUNDS: dict[str, tuple[float, float]] = {
+    "cx": (0.16, 0.26),
+    "cy": (0.15, 0.26),
+    "R": (0.035, 0.065),
+    "aspect": (0.7, 1.4),
+    "angle": (-0.35, 0.35),
+    "H": (0.36, 0.46),
+    "L": (1.8, 2.6),
+}
 
 DEFAULT_BOUNDS: dict[str, dict[str, tuple[float, float]]] = {
-    "steady": {"Ubar": (0.10, 0.30), "nu": (0.75e-3, 1.5e-3), "tilt": (-0.3, 0.3)},
-    "unsteady": {"Ubar": (0.75, 1.25), "nu": (0.9e-3, 1.1e-3), "tilt": (-0.3, 0.3)},
+    "steady": {"Ubar": (0.10, 0.30), "nu": (0.75e-3, 1.5e-3), "tilt": (-0.3, 0.3), **_GEO_BOUNDS},
+    "unsteady": {"Ubar": (0.75, 1.25), "nu": (0.9e-3, 1.1e-3), "tilt": (-0.3, 0.3), **_GEO_BOUNDS},
 }
 
 _FIDELITY = {"level0": 0, "level1": 1, "level2": 2}
@@ -64,12 +85,37 @@ _UNSTEADY_FIELDS: dict[str, tuple[str, str, int, bool]] = {
 }
 
 
-def default_space(mode: Literal["steady", "unsteady"] = "steady") -> ParamSpace:
-    """Default 3-parameter ``ParamSpace`` (``Ubar``, ``nu``, ``tilt``) for the steady or unsteady regime."""
+def default_space(
+    mode: Literal["steady", "unsteady"] = "steady",
+    *,
+    include_geometry: bool | Sequence[str] = False,
+) -> ParamSpace:
+    """Default ``ParamSpace`` for the steady or unsteady regime.
+
+    With ``include_geometry=False`` (default), returns the 3 physics parameters ``(Ubar, nu, tilt)``.
+    With ``include_geometry=True``, appends ``(R, cy, aspect, angle)``; a sequence of geometry parameter names appends
+    those names in order.
+    """
     if mode not in DEFAULT_BOUNDS:
         raise ValueError(f"unknown mode {mode!r} (expected 'steady' or 'unsteady')")
     b = DEFAULT_BOUNDS[mode]
-    return ParamSpace(tuple(Param(name, Uniform(*b[name])) for name in SUPPORTED_PARAMS))
+    if include_geometry is False:
+        geo_names: tuple[str, ...] = ()
+    elif include_geometry is True:
+        geo_names = ("R", "cy", "aspect", "angle")
+    else:
+        geo_names = tuple(include_geometry)
+        bad = [n for n in geo_names if n not in GEOMETRY_PARAMS]
+        if bad:
+            raise ValueError(f"unknown geometry parameter(s) {bad} (have {GEOMETRY_PARAMS})")
+    names = list(PHYSICS_PARAMS) + [n for n in geo_names if n not in PHYSICS_PARAMS]
+    cs = cylinder_channel.CASE_SPEC
+    return ParamSpace(
+        tuple(
+            Param(name, Uniform(*b[name]), nominal=float(np.clip(cs.params[name].default, *b[name])))
+            for name in names
+        )
+    )
 
 
 def _extract_unsteady_field(fields: dict[str, np.ndarray], name: str) -> np.ndarray | None:
@@ -96,12 +142,14 @@ def _extract_unsteady_field(fields: dict[str, np.ndarray], name: str) -> np.ndar
 class CylinderModel:
     """``uqkit.core.Model`` wrapping ``ufe``'s ``cylinder_channel`` solver.
 
-    Picklable for ``LocalPoolExecutor`` (``spawn``): holds only plain configs and ``FieldSpec`` objects; mesh and
-    FE operators are cached per worker process in ``ufe.cases.cylinder_channel``.
+    Picklable for ``LocalPoolExecutor`` (``spawn``): holds only plain configs and ``FieldSpec`` objects; template
+    meshes, harmonic morphers and FE operators are cached per worker process in ``ufe.cases.cylinder_channel``.
 
-    In ``steady`` mode, ``model.gradient(theta)`` exposes exact S3 forward sensitivities for both scalars
-    (``cd``, ``cl``, ``dp``, ``La``) and fields (``vel``, ``p``, ``omega``, ``vel_p2``), compatible with
-    ``uqkit.calibrate.ForwardMap`` analytic Jacobians.  In ``unsteady`` mode, ``gradient`` is ``None``.
+    In ``steady`` mode without geometry parameters, ``model.gradient(theta)`` exposes exact S3 forward sensitivities
+    for both scalars (``cd``, ``cl``, ``dp``, ``La``) and fields (``vel``, ``p``, ``omega``, ``vel_p2``), compatible
+    with ``uqkit.calibrate.ForwardMap`` analytic Jacobians.  When geometry parameters are included or ``mode ==
+    'unsteady'``, ``gradient`` is ``None`` (signalling ``ForwardMap`` to use central finite differences over morphed
+    meshes).
     """
 
     def __init__(
@@ -114,6 +162,9 @@ class CylinderModel:
         scalars: Sequence[str] | None = None,
         fields: Sequence[str] | None = None,
         mass: Literal["consistent", "lumped"] = "consistent",
+        wall_slide: bool = False,
+        min_angle: float = 10.0,
+        min_det_ratio: float = 0.05,
         dt: float | None = None,
         T: float | None = None,
         t_avg: float | None = None,
@@ -163,11 +214,18 @@ class CylinderModel:
         else:
             self.scalar_names = list(scalars)
 
-        # -- base RunConfig
+        # -- base RunConfig (morph=True ensures fixed topology across all geometry samples)
+        mesh_opts = {
+            "level": level,
+            "morph": True,
+            "wall_slide": bool(wall_slide),
+            "min_angle": float(min_angle),
+            "min_det_ratio": float(min_det_ratio),
+        }
         if base_config is None:
             if mode == "steady":
                 cfg = PRESETS["dfg-2d1"].replace(
-                    mesh={"level": level},
+                    mesh=mesh_opts,
                     outputs={"save_state": False, "save_fields": bool(field_list), "stability": int(stability)},
                 )
             else:
@@ -177,7 +235,7 @@ class CylinderModel:
                 want_inst = any(f.endswith("_inst") for f in field_list)
                 want_cycle = any(f.endswith("_cycle") or "_harm" in f for f in field_list)
                 cfg = PRESETS["dfg-2d2"].replace(
-                    mesh={"level": level},
+                    mesh=mesh_opts,
                     physics={"ramp": 0.3},
                     numerics={"dt": dt_val, "T": T_val},
                     outputs={
@@ -192,7 +250,7 @@ class CylinderModel:
                     },
                 )
         else:
-            cfg = base_config.replace(mesh={"level": level})
+            cfg = base_config.replace(mesh=mesh_opts)
             if dt is not None:
                 cfg = cfg.replace(numerics={"dt": float(dt)})
             if T is not None:
@@ -201,10 +259,12 @@ class CylinderModel:
                 cfg = cfg.replace(outputs={"t_avg": float(t_avg)})
         self.base_config = cfg
 
-        # -- build template FieldSpecs from the cached mesh/operators (never stored on self)
-        setup = cylinder_channel.setup(cfg)
-        g1 = field_grid(setup.ops, space="p1", mass=mass)
-        g2 = field_grid(setup.ops, space="p2", mass=mass) if "vel_p2" in field_list else None
+        # -- build template FieldSpecs from the reference template mesh (PLAN D5 / UQ_WRAPPER_SPEC §2.2)
+        tmpl_cfg = cfg.replace(mesh={"geometry": {}, "morph": True})
+        tmpl_setup = cylinder_channel.setup(tmpl_cfg)
+        self._template_id = tmpl_setup.mesh.template_id
+        g1 = field_grid(tmpl_setup.ops, space="p1", mass=mass)
+        g2 = field_grid(tmpl_setup.ops, space="p2", mass=mass) if "vel_p2" in field_list else None
         self.field_specs: dict[str, FieldSpec] = {}
         if mode == "steady":
             for name in field_list:
@@ -225,8 +285,9 @@ class CylinderModel:
 
         self.fidelity = int(_FIDELITY.get(level, 0))
         self.cost_estimate = float((1.5 if mode == "steady" else 70.0) * (2.0 ** self.fidelity))
-        if mode != "steady":
-            # Signal to uqkit.calibrate.ForwardModel that analytic gradients are unavailable
+        has_geo = any(n not in cylinder_channel.SENSITIVITY_PARAMS for n in self.space.names)
+        if mode != "steady" or has_geo:
+            # Signal to uqkit.calibrate.ForwardMap to use central FD when analytic sensitivities are unavailable
             self.gradient = None  # type: ignore[assignment]
 
     def config(self) -> dict[str, Any]:
@@ -246,24 +307,51 @@ class CylinderModel:
         th = np.asarray(theta, dtype=float).ravel()
         if th.size != self.space.d:
             raise ValueError(f"expected theta of length {self.space.d}, got {th.size}")
-        phys = {name: float(val) for name, val in zip(self.space.names, th, strict=True)}
-        out = {"sensitivities": sensitivities} if sensitivities else {}
-        return self.base_config.replace(physics=phys, **({"outputs": out} if out else {}))
+        phys: dict[str, float] = {}
+        geom: dict[str, float] = dict(self.base_config.mesh.geometry)
+        has_geom = False
+        for name, val in zip(self.space.names, th, strict=True):
+            fval = float(val)
+            if name in PHYSICS_PARAMS:
+                phys[name] = fval
+            else:
+                geom[name] = fval
+                has_geom = True
+        updates: dict[str, Any] = {}
+        if phys:
+            updates["physics"] = phys
+        if has_geom:
+            updates["mesh"] = {"geometry": geom, "morph": True}
+        if sensitivities:
+            updates["outputs"] = {"sensitivities": sensitivities}
+        return self.base_config.replace(**updates) if updates else self.base_config
 
     def evaluate(self, theta: np.ndarray) -> Result:
         cfg = self._config_for(theta)
         res = run(cfg, out_dir=self.out_dir)
-        g = cylinder_channel.geometry(cfg.mesh)
-        Re = cfg.physics.Ubar * (2.0 * g["R"]) / cfg.physics.nu
+        try:
+            g = cylinder_channel.geometry(cfg.mesh)
+            Re = float(cfg.physics.Ubar * (2.0 * g["R"]) / cfg.physics.nu)
+        except Exception:  # noqa: BLE001
+            Re = float("nan")
         meta: dict[str, Any] = {
-            "Re": float(Re),
+            "Re": Re,
             "ufe_config_hash": res.config_hash,
             "mesh_id": res.mesh_id,
+            "template_id": res.template_id,
             "n_steps": int(res.n_steps),
             "t_end": float(res.t_end),
         }
         if not res.ok:
             return Result.failed(UQStatus(int(res.status)), res.message, cost=res.wall, meta=meta)
+
+        if self._field_list and res.template_id != self._template_id:
+            return Result.failed(
+                UQStatus.MESH_FAIL,
+                f"template_id mismatch ({res.template_id} != {self._template_id})",
+                cost=res.wall,
+                meta=meta,
+            )
 
         scalars: dict[str, float] = {}
         for name in self.scalar_names:
@@ -294,13 +382,14 @@ class CylinderModel:
                                      cost=res.wall, meta=meta)
             fields[name] = arr
 
-        for k in ("stages", "residual", "n_periods", "cycle_residual_rms", "cfl_max"):
+        for k in ("stages", "residual", "n_periods", "cycle_residual_rms", "cfl_max",
+                  "min_angle_deg", "min_det_ratio"):
             if k in res.summary:
                 meta[k] = res.summary[k]
         return Result(scalars=scalars, fields=fields, status=UQStatus.OK, cost=res.wall, meta=meta)
 
     def gradient(self, theta: np.ndarray) -> dict[str, np.ndarray]:
-        """Exact S3 forward sensitivities at ``theta`` (steady mode only).
+        """Exact S3 forward sensitivities at ``theta`` (steady mode, physics parameters only).
 
         Returns a dict mapping each scalar in ``('cd', 'cl', 'dp', 'La')`` to an array ``(d,)`` and each requested
         steady field (``vel``, ``p``, ``omega``, ``vel_p2``) to an array ``(*sample_shape, d)`` with derivatives
@@ -309,6 +398,11 @@ class CylinderModel:
         if self.mode != "steady":
             raise NotImplementedError("analytic gradients are available in steady mode only")
         names = tuple(self.space.names)
+        unsupported = [n for n in names if n not in cylinder_channel.SENSITIVITY_PARAMS]
+        if unsupported:
+            raise NotImplementedError(
+                f"analytic gradients are implemented for {cylinder_channel.SENSITIVITY_PARAMS} only (got {unsupported})"
+            )
         cfg = self._config_for(theta, sensitivities=names).replace(outputs={"save_fields": True})
         setup = cylinder_channel.setup(cfg)
         q, r = setup.solve_steady()
@@ -316,7 +410,6 @@ class CylinderModel:
         for sc in ("cd", "cl", "dp", "La"):
             out[sc] = np.array([float(q[f"d{sc}_d{p}"]) for p in names], dtype=float)
         nv = setup.mesh.nv
-        d = len(names)
         if "vel" in self._field_list:
             out["vel"] = np.stack([r.extras[f"dU_d{p}"][:nv] for p in names], axis=-1)
         if "vel_p2" in self._field_list:
@@ -325,5 +418,4 @@ class CylinderModel:
             out["p"] = np.stack([r.extras[f"dp_d{p}"][:, None] for p in names], axis=-1)
         if "omega" in self._field_list:
             out["omega"] = np.stack([setup.ops.vorticity_p1(r.extras[f"dU_d{p}"])[:, None] for p in names], axis=-1)
-        _ = d
         return out

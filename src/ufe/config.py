@@ -19,8 +19,8 @@ import numpy as np
 __all__ = ["canonical_json", "config_hash", "MeshConfig", "PhysicsConfig", "NumericsConfig", "OutputConfig",
            "RunConfig", "SCHEMA_VERSION"]
 
-SCHEMA_VERSION = "ufe.run/3"
-READABLE_SCHEMAS = ("ufe.run/1", "ufe.run/2", "ufe.run/3")    # older schemas get defaults for newly added fields
+SCHEMA_VERSION = "ufe.run/4"
+READABLE_SCHEMAS = ("ufe.run/1", "ufe.run/2", "ufe.run/3", "ufe.run/4")  # older schemas get defaults for new fields
 
 
 def _plain(o: Any) -> Any:
@@ -63,6 +63,10 @@ class MeshConfig:
     """Mesh of a case family.  ``level`` selects a size-function preset; ``params`` override single entries of it.
 
     ``geometry_order`` 1 = straight-sided (affine) cells, 2 = isoparametric P2 cells along curved boundaries.
+    ``morph=True`` (default, S4) deforms the family's reference template mesh by stiffened harmonic extension so all
+    geometry samples share connectivity and ``template_id``; ``morph=False`` regenerates a fresh mesh from scratch.
+    ``wall_slide=True`` enables tangential wall sliding during morphing; ``min_angle`` (deg) and ``min_det_ratio``
+    are post-morph mesh-quality guards (violations report ``Status.MESH_FAIL``).
     """
 
     level: str = "level0"
@@ -71,6 +75,10 @@ class MeshConfig:
     geometry_order: int = 2
     probe_vertices: bool = True
     seed: int = 1
+    morph: bool = True
+    wall_slide: bool = False
+    min_angle: float = 10.0
+    min_det_ratio: float = 0.05
 
 
 @dataclass(frozen=True)
