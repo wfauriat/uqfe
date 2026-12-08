@@ -5,7 +5,7 @@ bench/results_log*.txt
 toy/results/log_*.txt
 transcripts/local/
 integration/runs/
-# LaTeX build artefacts (docs/theory/theory.pdf is committed on purpose)
+# LaTeX build artefacts (docs/theory/theory.pdf and theory_v2.pdf are committed on purpose)
 *.aux
 *.fdb_latexmk
 *.fls
@@ -15,6 +15,7 @@ integration/runs/
 *.bbl
 *.blg
 docs/theory/theory.log
+docs/theory/theory_v2.log
 # local environments
 .venv/
 # build artefacts and default solver output
