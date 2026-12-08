@@ -534,12 +534,16 @@ def figures(out_dir, rmap, rm_data, lin_rows, steady, unsteady, design, runs, sp
         lev = np.linspace(0, max(vt.max(), vp.max()), 30)
         for axk, f, ttl in ((ax[0], vt, "solver"), (ax[1], vp, "surrogate (point left out)"),
                             (ax[2], vp - vt, "surrogate - solver")):
-            cs = axk.tricontourf(tri, f, lev if axk is not ax[2] else 30,
-                                 cmap="magma" if axk is not ax[2] else "RdBu_r")
+            if axk is ax[2]:
+                e = max(float(np.abs(f).max()), 1e-12)
+                cs = axk.tricontourf(tri, f, np.linspace(-e, e, 31), cmap="RdBu_r")
+            else:
+                cs = axk.tricontourf(tri, f, lev, cmap="magma")
             fig.colorbar(cs, ax=axk, fraction=0.025)
             axk.set_aspect("equal")
             axk.set_xlim(0, 1.2)
-            axk.set_title(f"|rms u|, {ttl} — worst CV point i={iw} (Re {design[iw]['Re']:.1f})", fontsize=9)
+            axk.set_title(f"|rms u|, {ttl} — worst CV point i={iw} (Re {design[iw]['Re']:.1f}); "
+                          "template coordinates", fontsize=9)
         p = os.path.join(out_dir, "fig_worst_rms_field.png")
         fig.savefig(p, dpi=120)
         plt.close(fig)
