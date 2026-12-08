@@ -265,9 +265,9 @@ Safeguards: disjoint directories, spec §9 working agreement, per-WP short repor
 | Milestone | Status |
 |---|---|
 | M0 | done |
-| M1 (U0–U3 + S1–S2) | U side **done and independently verified** (156 tests, ruff clean; PCE-Sobol on Ishigami = analytic values; weighted POD = independent weighted SVD; GP calibration fixed in U3.1; decisions D1–D18 signed off, see `uq/docs/DECISIONS.md`, review in `docs/REVIEW_GATE_B.md`). S1–S2 (package, curved boundary, verification ladder) **not started** → M1 not closed |
-| M2 (U4 + S3–S5) | not started; the probe adapter already contains a prototype of the S5 outputs (St and force statistics, time-mean/RMS fields, phase-locked limit cycle) |
-| M3 (S6 + first end-to-end study) | **prototyped early** on the steady regime through the probe (adapter `integration/cylinder_model.py`, throw-away) |
+| M1 (U0–U3 + S1–S2) | U side **done and independently verified** (156 tests, ruff clean; PCE-Sobol on Ishigami = analytic values; weighted POD = independent weighted SVD; GP calibration fixed in U3.1; decisions D1–D18 signed off, see `uq/docs/DECISIONS.md`, review in `docs/REVIEW_GATE_B.md`). S1–S2 (package, curved boundary, verification ladder) **done** (A.9) → M1 closed (**updated 2026-12-08**) |
+| M2 (U4 + S3–S5) | solver side done: S3 (A.12), S4 (A.14, verified A.15), S5 (A.13); U4/U5 tested on real solver data (A.8) (**updated 2026-12-08**) |
+| M3 (S6 + first end-to-end study) | **done** on the steady regime with the real adapter `ufe.uq.CylinderModel` (A.13, `S6_STUDY.md`), incl. 5-D geometry campaign (A.14) (**updated 2026-12-08**) |
 | M4–M6 | not started |
 
 ### A.2 What exists (all on branch `uqfe`)
@@ -447,7 +447,7 @@ Safeguards: disjoint directories, spec §9 working agreement, per-WP short repor
     test records `9/16 OK` and `7/16 MESH_FAIL` cleanly as data.
 * **Tests & companion theory**: 72 fast `ufe` tests green, `uqkit` suite green, `ruff` clean; `docs/theory/theory.tex`
   (and `theory.pdf`) + Part 4 of `docs/theory/checks/code_consistency.py` updated for S4.
-* **Provenance & pending verification**: S4 was implemented by a separate (Gemini) session that ran out of quota during
+* **Provenance & verification (RESOLVED, see A.15 — verification passed)**: S4 was implemented by a separate (Gemini) session that ran out of quota during
   its own verification pass. The results and test/lint statuses above are as that session reported them; nobody has
   re-run them independently yet. **A final verification pass is warranted before merging into `uqfe`.** It should
   re-run the fast `ufe` and `uqkit` suites and `ruff`, re-run `benchmarks/s4_geometry_study.py` against the
@@ -472,3 +472,10 @@ Re-run from a clean `uv sync` on `feat/s5-s6` (HEAD 715ad7a):
   Note: running pytest from inside `uq/` uses an unsynced env and fails at collection; run from the repo root.
 
 Verdict: S4 is cleared for merging `feat/s5-s6` into `uqfe`.
+
+**Next steps (as of 2026-12-08):**
+1. Merge `feat/s5-s6` into `uqfe` (S4 verified; the only open item is the fragile finite-difference tolerance in
+   `uq/tests/test_surrogate_gp.py::test_baselines_competitive_on_smooth_function`, to be fixed in the O1–O4 round).
+2. U6–U7 (remaining UQ-library work) and the optional O1–O4 fix round.
+3. Unsteady geometry UQ campaign on demand (regime boxes: steady ≤ 45, unsteady ≥ 55 given Re_c ≈ 48.9 for the circle).
+4. Reminder: run `pytest` from the repo root (not from `uq/`), and do not commit `uq/uv.lock` (root `uv.lock` only).
