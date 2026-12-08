@@ -483,3 +483,20 @@ Verdict: S4 is cleared for merging `feat/s5-s6` into `uqfe`.
 2. U6–U7 (remaining UQ-library work) and the optional O1–O4 fix round.
 3. Unsteady geometry UQ campaign on demand (regime boxes: steady ≤ 45, unsteady ≥ 55 given Re_c ≈ 48.9 for the circle).
 4. Reminder: run `pytest` from the repo root (not from `uq/`), and do not commit `uq/uv.lock` (root `uv.lock` only).
+
+### A.16 Joint steady/unsteady campaign set-up (2026-12-08)
+
+* **Design** (`benchmarks/campaign_design.py`, `campaign/design_stability.csv`): 128-point LHS (seed 0) over
+  Ubar ∈ [0.2, 1.1], ν ∈ [0.9, 1.1]e-3, tilt ∈ ±0.3, R ∈ [0.040, 0.060], cy ∈ [0.16, 0.25], aspect ∈ [0.8, 1.25],
+  angle ∈ ±0.3 (level0). Every point labelled by the sign of Re λ₁ (steady Newton + S3 linear stability): 128/128 OK,
+  **46 stable / 82 unstable**, Re 18.6–60.6 / 43.5–122.9 (overlap 43.5–60.6: geometry moves Re_c); 20 points have
+  |Re λ₁| < 0.3. 326 s on 4 workers.
+* **Runner** (`benchmarks/run_campaign.py`, resumable, `--workers 6`): stable → steady run; unstable → unsteady run with
+  T, t_avg, dt and snapshot schedule from λ₁ (period P = 2π/Im λ₁, t_sat = 1 + 8/Re λ₁, T = min(40, t_sat + 12 P)); stores QoIs +
+  phase-invariant fields + a transient record (1 per 0.5 time units) + a cycle window (24 per period over the last 3
+  periods): ≈ 3 MB per unsteady run. 6 near-critical points (17, 29, 31, 49, 83, 124) cannot saturate within T = 40 and are
+  flagged `t_avg_ok = False`; raise `--max-T` or treat them as suspect. Estimated cost ≈ 2.9 CPU-h (~30 min on 6 workers).
+* **Code**: `OutputConfig.snapshot_times` (snapshots at the nearest step to each requested time), schema `ufe.run/5`
+  (`/1..4` still readable; config hashes change with the new field), test `test_snapshot_times_hit_nearest_steps`.
+  73 fast tests, ruff clean. `tools/smoke.py` = quick local install check with contour plots.
+* **Not yet run**: the campaign itself. Pipeline smoke-tested on 2 steady + 2 unsteady points (level0, T = 7).

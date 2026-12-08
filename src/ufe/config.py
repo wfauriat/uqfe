@@ -19,8 +19,9 @@ import numpy as np
 __all__ = ["canonical_json", "config_hash", "MeshConfig", "PhysicsConfig", "NumericsConfig", "OutputConfig",
            "RunConfig", "SCHEMA_VERSION"]
 
-SCHEMA_VERSION = "ufe.run/4"
-READABLE_SCHEMAS = ("ufe.run/1", "ufe.run/2", "ufe.run/3", "ufe.run/4")  # older schemas get defaults for new fields
+SCHEMA_VERSION = "ufe.run/5"
+READABLE_SCHEMAS = ("ufe.run/1", "ufe.run/2", "ufe.run/3", "ufe.run/4", "ufe.run/5")
+# (older schemas get defaults for new fields)
 
 
 def _plain(o: Any) -> Any:
@@ -116,8 +117,10 @@ class NumericsConfig:
 @dataclass(frozen=True)
 class OutputConfig:
     """What the runner stores: scalar history every ``history_every`` steps, vertex snapshots every
-    ``snapshot_every`` steps (0 = none), the final state for restarts.  Steady runs: derivatives of the QoIs with
-    respect to the parameters in ``sensitivities`` (case-family names), the ``stability`` leading eigenvalues
+    ``snapshot_every`` steps (0 = none) and/or at the explicit times ``snapshot_times`` (nearest step; e.g. a
+    transient record plus a window of the last periods), the final state for restarts.  Steady runs: derivatives of
+    the QoIs with respect to the parameters in ``sensitivities`` (case-family names), the ``stability`` leading
+    eigenvalues
     (0 = off), and with ``save_fields`` the vertex fields (``fields.npz``) and sensitivity fields / eigenmodes
     (``steady.npz``).  Unsteady phase-invariant extraction (S5): set ``t_avg`` (start of the averaging window) to
     compute period-averaged scalar QoIs, mean/RMS fields, and (when ``cycle_phases > 0`` and ``cycle_harmonics > 0``)
@@ -126,6 +129,7 @@ class OutputConfig:
 
     history_every: int = 1
     snapshot_every: int = 0
+    snapshot_times: tuple[float, ...] = ()
     save_state: bool = True
     sensitivities: tuple[str, ...] = ()
     stability: int = 0
@@ -140,6 +144,7 @@ class OutputConfig:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "sensitivities", tuple(self.sensitivities))
+        object.__setattr__(self, "snapshot_times", tuple(sorted(float(t) for t in self.snapshot_times)))
 
 
 @dataclass(frozen=True)

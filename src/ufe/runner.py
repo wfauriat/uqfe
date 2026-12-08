@@ -172,6 +172,8 @@ def run(cfg: RunConfig, out_dir: str | None = None, restart: str | None = None, 
         if oc.t_avg is not None and not need_cycle:
             online = OnlineFieldStats((setup.mesh.nv, 4))
         in_avg = False
+        snap_t = list(oc.snapshot_times)
+        snap_i = 0
         for n in range(nsteps):
             s.step()
             if (n + 1) % oc.history_every == 0 or n + 1 == nsteps:
@@ -193,7 +195,11 @@ def run(cfg: RunConfig, out_dir: str | None = None, restart: str | None = None, 
                         avg_frames.append(frame.astype(np.float32))
                     elif online is not None:
                         online.update(frame)
-            if oc.snapshot_every and (n + 1) % oc.snapshot_every == 0:
+            take = bool(oc.snapshot_every) and (n + 1) % oc.snapshot_every == 0
+            while snap_i < len(snap_t) and s.t >= snap_t[snap_i] - 0.5 * nm.dt:   # nearest step to each requested time
+                take = True
+                snap_i += 1
+            if take:
                 if frame is None:
                     frame = _vertex_frame(setup, s.U, s.p)
                 snaps["t"].append(s.t)

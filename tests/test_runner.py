@@ -54,3 +54,16 @@ def test_cli_preset(tmp_path, capsys):
     out = capsys.readouterr().out
     assert '"status_name": "OK"' in out
     assert main(["preset", "dfg-2d1", "--print-config"]) == 0
+
+
+def test_snapshot_times_hit_nearest_steps(dfg2d2, tmp_path):
+    times = (0.0201, 0.03, 0.03, 0.0499)          # duplicate and off-grid times collapse to one snapshot per step
+    cfg = dfg2d2.replace(numerics={"T": 0.05}, outputs={"snapshot_times": times})
+    assert cfg.outputs.snapshot_times == tuple(sorted(times))
+    r = run(cfg, str(tmp_path))
+    assert r.ok
+    t = r.snapshots["t"]
+    dt = cfg.numerics.dt
+    assert len(t) == 3 and np.all(np.abs(t - np.array([0.02, 0.03, 0.05])) <= 0.5 * dt + 1e-12)
+    assert r.snapshots["omega"].shape[0] == 3
+    assert run(dfg2d2.replace(numerics={"T": 0.05}), str(tmp_path)).snapshots == {}      # default: none
