@@ -32,6 +32,8 @@ from __future__ import annotations
 
 import csv
 import json
+import pickle
+import sys
 import time
 import warnings
 from dataclasses import replace
@@ -117,12 +119,10 @@ def problem(model, sp, executor=None) -> RobustProblem:
                          space=sp, executor=executor, failure="penalize")
 
 
-def main():
-    t0 = time.time()
-    sp = space()
-    xi, P = law_sample(256, seed=0)
-    xv, Pv = law_sample(64, seed=7)
-    Re = P[:, 0] * 2 * P[:, 3] / P[:, 1]
+CACHE = Path("campaign/u6i_results.pkl")
+
+
+def compute(sp, xi, xv):
     model = CylinderModel("steady", "level0", sp, scalars=["cd", "lambda1_re"], fields=(), stability=4)
     with LocalPoolExecutor(4) as ex:
         prob = problem(model, sp, ex)
@@ -140,13 +140,30 @@ def main():
         L_rob = prob.samples(res.u_x[None], xv)[0]
         L_nom = prob.samples(nom.u_x[None], xv)[0]
         n_runs = prob.n_model_evals
+    out = {"res": res, "nom": nom, "L_rob": L_rob, "L_nom": L_nom, "n_runs": n_runs, "U0": U0,
+           "order": order}
+    CACHE.write_bytes(pickle.dumps(out))
+    return out
+
+
+def main():
+    t0 = time.time()
+    sp = space()
+    xi, P = law_sample(256, seed=0)
+    xv, Pv = law_sample(64, seed=7)
+    Re = P[:, 0] * 2 * P[:, 3] / P[:, 1]
+    d = pickle.loads(CACHE.read_bytes()) if CACHE.exists() and "--rerun" not in sys.argv \
+        else compute(sp, xi, xv)
+    res, nom, L_rob, L_nom, n_runs, U0, order = (d[k] for k in ("res", "nom", "L_rob", "L_nom",
+                                                                 "n_runs", "U0", "order"))
+    sprob = problem(res.surrogates, sp)
     cd_rob, lam_rob = -L_rob[:, 0], L_rob[:, 1]
     cd_nom, lam_nom = -L_nom[:, 0], L_nom[:, 1]
     rk = Quantile(0.95)
     cv = CVaR(0.9)
     w = xv.w
     summary = {
-        "robust_x": res.x_dict(), "nominal_x": dict(zip(DESIGN, map(float, nom.x), strict=True)),
+        "robust_x": res.x_dict, "nominal_x": dict(zip(DESIGN, map(float, nom.x), strict=True)),
         "status": res.status, "iterations": res.n_iter, "infill_runs": res.n_model_evals,
         "verify_runs": res.n_verify_runs, "campaign_rows": len(U0), "total_new_runs": n_runs,
         "z": res.z, "surrogate_risk": res.risk, "band": list(res.band),
@@ -163,7 +180,7 @@ def main():
     print(json.dumps(summary, indent=1), flush=True)
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "u6i_cylinder_robust.json").write_text(json.dumps(summary, indent=1))
-    Th = prob.joint_space.from_unit(res.train_U)
+    Th = sprob.joint_space.from_unit(res.train_U)
     with open(OUT / "u6i_training.csv", "w", newline="") as f:
         wr = csv.writer(f)
         wr.writerow(order + ["cd", "lambda1_re", "source"])
