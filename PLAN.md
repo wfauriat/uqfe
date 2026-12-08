@@ -398,6 +398,8 @@ Safeguards: disjoint directories, spec §9 working agreement, per-WP short repor
 
 ### A.13 S5 and S6 done on feature branch `feat/s5-s6` (2026-12-07, night)
 
+* **Authorship**: S5 and S6 were built by a Gemini "Neon" session (evening of 2026-12-07).
+
 * **Done** (spec + outcome `docs/specs/S5_S6_SPEC.md`; study report `docs/verification/S6_STUDY.md`, `benchmarks/s6_steady_study.py`):
   * **S5**: consistent P1 mass matrix `M1` on `TaylorHoodOperators`; `FieldGrid` / `field_grid`, 2-pass zero-crossing
     refinement (`lift_crossings`), complete-period `unsteady_qois`, `fit_phase_cycle` / `evaluate_phase_cycle` (complex
@@ -418,6 +420,8 @@ Safeguards: disjoint directories, spec §9 working agreement, per-WP short repor
   into `uqfe` after review.
 
 ### A.14 S4 done on feature branch `feat/s5-s6` (2026-12-08) — core solver track S1–S6 complete
+
+* **Authorship**: S4 was built by a Gemini "Carbon" session (morning of 2026-12-08); see the provenance note below.
 
 * **Done** (spec + outcome `docs/specs/S4_SPEC.md`; study report `docs/verification/S4_STUDY.md`,
   `benchmarks/s4_geometry_study.py`):
