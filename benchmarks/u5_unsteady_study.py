@@ -173,12 +173,74 @@ def _coverage_summary(post, theta_true: np.ndarray, names: list[str]) -> dict:
     }
 
 
-def run_heldout_calibration(U: np.ndarray, thetas: np.ndarray, Y_scal: dict[str, np.ndarray],
-                            X_vel: np.ndarray, spec, probe_nodes: np.ndarray,
-                            seed: int = 0) -> dict:
-    """Compare 7-D scalar-only vs scalar+sensor calibration, and 4-D all-engines check."""
-    # Pick a held-out interior point near the median of U
-    hold = int(np.argmin(np.sum((U - 0.5) ** 2, axis=1)))
+# Chain-convergence thresholds used to flag MCMC engines in the report.
+RHAT_OK = 1.05
+ESS_OK = 100.0
+
+
+def _engine_entry(post, theta_true: np.ndarray, names: list[str]) -> dict:
+    """Coverage summary plus chain diagnostics; ``None`` where the engine has no chains.
+
+    R-hat / chain ESS are only meaningful for chain-based engines: for Laplace and SMC they
+    are reported as ``None`` (n/a) rather than defaulted, and the Kish weight ESS is given
+    separately as ``ess_weights``.
+    """
+    params = post.summary()["params"].values()
+    rh = [v["rhat"] for v in params if "rhat" in v]
+    es = [v["ess"] for v in params if "ess" in v]
+    rhat_max = float(max(rh)) if rh else None
+    ess_min = float(min(es)) if es else None
+    converged = None if rhat_max is None or ess_min is None \
+        else bool(rhat_max <= RHAT_OK and ess_min >= ESS_OK)
+    return {
+        "summary": _coverage_summary(post, theta_true, names),
+        "rhat_max": rhat_max,
+        "ess_min": ess_min,
+        "ess_weights": float(post.ess),
+        "chains_converged": converged,
+    }
+
+
+class CombinedTarget:
+    """Sum of two LogPosteriors' likelihoods over a shared prior (``lp_a``'s); SMC-compatible."""
+
+    def __init__(self, lp_a: LogPosterior, lp_b: LogPosterior):
+        self.lp_a, self.lp_b = lp_a, lp_b
+        self.dim = lp_a.dim
+        self.names = lp_a.names
+
+    def sample_prior_z(self, n, rng):
+        return self.lp_a.sample_prior_z(n, rng)
+
+    def to_physical(self, Z):
+        return self.lp_a.to_physical(Z)
+
+    def logprior_z(self, Z):
+        return self.lp_a.logprior_z(Z)
+
+    def loglik_z(self, Z):
+        return self.lp_a.loglik_z(Z) + self.lp_b.loglik_z(Z)
+
+    def logpdf_z(self, Z):
+        return self.logprior_z(Z) + self.loglik_z(Z)
+
+
+CAL4 = ("Ubar", "R", "cy", "aspect")
+
+
+def default_holdout(U: np.ndarray) -> int:
+    """Interior held-out point: the run closest to the centre of the unit box."""
+    return int(np.argmin(np.sum((U - 0.5) ** 2, axis=1)))
+
+
+def build_heldout_targets(U: np.ndarray, thetas: np.ndarray, Y_scal: dict[str, np.ndarray],
+                          X_vel: np.ndarray, spec, probe_nodes: np.ndarray, hold: int,
+                          seed: int = 0, rel_noise: float = 0.01) -> dict:
+    """Surrogates fitted without run ``hold`` and the 7-D / 4-D calibration targets for it.
+
+    Data are the (noiseless) level-0 outputs of run ``hold``; ``rel_noise`` sets the assumed
+    measurement noise (relative for scalars, relative to the probe spread for wake probes).
+    """
     tr = np.setdiff1d(np.arange(len(U)), [hold])
     theta_true = thetas[hold]
 
@@ -189,76 +251,44 @@ def run_heldout_calibration(U: np.ndarray, thetas: np.ndarray, Y_scal: dict[str,
 
     space7 = build_space(Role.CALIBRATE)
     y_scal_true = np.array([Y_scal[s][hold] for s in SCALARS], float)
-    # 1% relative measurement noise on scalars
-    sig_scal = np.maximum(0.01 * np.abs(y_scal_true), 1e-4)
-
-    fwd_scal7 = ForwardMap(gps, space7)
+    sig_scal = np.maximum(rel_noise * np.abs(y_scal_true), 1e-4)
     lp_scal7 = LogPosterior(
-        fwd_scal7, y_scal_true, NoiseModel.diagonal(sig_scal), surrogate_variance=True
+        ForwardMap(gps, space7), y_scal_true, NoiseModel.diagonal(sig_scal), surrogate_variance=True
     )
-    smc_scal7 = tempered_smc(lp_scal7, n_particles=1200, seed=seed)
 
-    # 7-D scalar + 8 wake velocity probes (2*8 = 16 sensor values)
+    # 8 wake velocity probes -> 2*8 = 16 sensor values
     comp_idx = np.sort(np.concatenate([2 * probe_nodes, 2 * probe_nodes + 1]))
-    n_vel_state = int(np.prod(spec.sample_shape))
-    H_vel = ObservationOperator.select(comp_idx, n_vel_state)
+    H_vel = ObservationOperator.select(comp_idx, int(np.prod(spec.sample_shape)))
     y_vel_true = X_vel[hold].reshape(-1)[comp_idx]
-    sig_vel = np.full(len(comp_idx), 0.01 * max(float(np.std(y_vel_true)), 1e-2))
-
-    # Combined 7-D log-posterior: sum of scalar + sensor log-likelihoods + prior
-    class CombinedTarget:
-        def __init__(self, lp_a: LogPosterior, lp_b: LogPosterior):
-            self.lp_a, self.lp_b = lp_a, lp_b
-            self.dim = lp_a.dim
-            self.names = lp_a.names
-
-        def sample_prior_z(self, n, rng):
-            return self.lp_a.sample_prior_z(n, rng)
-
-        def to_physical(self, Z):
-            return self.lp_a.to_physical(Z)
-
-        def logprior_z(self, Z):
-            return self.lp_a.logprior_z(Z)
-
-        def loglik_z(self, Z):
-            return self.lp_a.loglik_z(Z) + self.lp_b.loglik_z(Z)
-
-        def logpdf_z(self, Z):
-            return self.logprior_z(Z) + self.loglik_z(Z)
-
-        def grad_z(self, Z):
-            # Central FD in z
-            Z2 = np.atleast_2d(np.asarray(Z, float))
-            h = 1e-4
-            out = np.empty_like(Z2)
-            for j in range(self.dim):
-                e = np.zeros(self.dim)
-                e[j] = h
-                out[:, j] = (self.logpdf_z(Z2 + e) - self.logpdf_z(Z2 - e)) / (2 * h)
-            return out
-
-    fwd_vel7 = ForwardMap(fs_vel, space7, operator=H_vel)
+    sig_vel = np.full(len(comp_idx), rel_noise * max(float(np.std(y_vel_true)), 1e-2))
     lp_vel7 = LogPosterior(
-        fwd_vel7, y_vel_true, NoiseModel.diagonal(sig_vel), surrogate_variance=True
+        ForwardMap(fs_vel, space7, operator=H_vel), y_vel_true, NoiseModel.diagonal(sig_vel),
+        surrogate_variance=True,
     )
-    comb7 = CombinedTarget(lp_scal7, lp_vel7)
-    smc_comb7 = tempered_smc(comb7, n_particles=1200, seed=seed)
 
-    # 4-D subset: calibrate (Ubar, R, cy, aspect), fix (nu, tilt, angle) at truth
-    cal4 = ("Ubar", "R", "cy", "aspect")
-    fixed4 = {k: float(theta_true[ca.NAMES.index(k)]) for k in ca.NAMES if k not in cal4}
+    # 4-D subset: calibrate CAL4, fix (nu, tilt, angle) at truth
+    fixed4 = {k: float(theta_true[ca.NAMES.index(k)]) for k in ca.NAMES if k not in CAL4}
     space4 = ParamSpace([
-        Param(k, Uniform(*ca.BOX[k]), role=Role.CALIBRATE if k in cal4 else Role.NUISANCE,
+        Param(k, Uniform(*ca.BOX[k]), role=Role.CALIBRATE if k in CAL4 else Role.NUISANCE,
               nominal=float(theta_true[j]))
         for j, k in enumerate(ca.NAMES)
     ])
-    theta4_true = np.array([theta_true[ca.NAMES.index(k)] for k in cal4])
-    fwd_scal4 = ForwardMap(gps, space4, fixed=fixed4)
     lp_scal4 = LogPosterior(
-        fwd_scal4, y_scal_true, NoiseModel.diagonal(sig_scal), surrogate_variance=True
+        ForwardMap(gps, space4, fixed=fixed4), y_scal_true, NoiseModel.diagonal(sig_scal),
+        surrogate_variance=True,
     )
-    engines4 = {
+    return {
+        "hold": hold, "theta_true": theta_true,
+        "theta4_true": np.array([theta_true[ca.NAMES.index(k)] for k in CAL4]),
+        "gps": gps, "fs_vel": fs_vel, "comp_idx": comp_idx,
+        "y_scal": y_scal_true, "sig_scal": sig_scal, "y_vel": y_vel_true, "sig_vel": sig_vel,
+        "lp_scal7": lp_scal7, "lp_vel7": lp_vel7, "comb7": CombinedTarget(lp_scal7, lp_vel7),
+        "lp_scal4": lp_scal4,
+    }
+
+
+def run_engines_4d(lp_scal4: LogPosterior, seed: int = 0) -> dict:
+    return {
         "laplace": laplace(lp_scal4, n_samples=1000, seed=seed),
         "tempered_smc": tempered_smc(lp_scal4, n_particles=1000, seed=seed),
         "adaptive_metropolis": adaptive_metropolis(lp_scal4, n_samples=2000, n_chains=4, seed=seed),
@@ -266,20 +296,27 @@ def run_heldout_calibration(U: np.ndarray, thetas: np.ndarray, Y_scal: dict[str,
         "hmc": hmc(lp_scal4, n_samples=400, n_warmup=300, n_chains=3, n_leapfrog=5, seed=seed),
     }
 
+
+def run_heldout_calibration(U: np.ndarray, thetas: np.ndarray, Y_scal: dict[str, np.ndarray],
+                            X_vel: np.ndarray, spec, probe_nodes: np.ndarray,
+                            seed: int = 0) -> dict:
+    """Compare 7-D scalar-only vs scalar+sensor calibration, and 4-D all-engines check."""
+    hold = default_holdout(U)
+    t = build_heldout_targets(U, thetas, Y_scal, X_vel, spec, probe_nodes, hold, seed=seed)
+    theta_true = t["theta_true"]
+    smc_scal7 = tempered_smc(t["lp_scal7"], n_particles=1200, seed=seed)
+    smc_comb7 = tempered_smc(t["comb7"], n_particles=1200, seed=seed)
+    engines4 = run_engines_4d(t["lp_scal4"], seed=seed)
+
     return {
         "heldout_index": hold,
         "theta_true": {k: float(theta_true[j]) for j, k in enumerate(ca.NAMES)},
         "scalar_only_7d": _coverage_summary(smc_scal7, theta_true, list(ca.NAMES)),
         "scalar_plus_wake_7d": _coverage_summary(smc_comb7, theta_true, list(ca.NAMES)),
-        "engines_4d": {
-            name: {
-                "summary": _coverage_summary(p, theta4_true, list(cal4)),
-                "rhat_max": float(max(v.get("rhat", 1.0) for v in p.summary()["params"].values())),
-                "ess_min": float(min(v.get("ess", float(p.ess)) for v in p.summary()["params"].values())),
-            }
-            for name, p in engines4.items()
-        },
-        "_posts": {"smc_scal7": smc_scal7, "smc_comb7": smc_comb7, "theta_true": theta_true},
+        "engines_4d": {name: _engine_entry(p, t["theta4_true"], list(CAL4))
+                       for name, p in engines4.items()},
+        "_posts": {"smc_scal7": smc_scal7, "smc_comb7": smc_comb7, "theta_true": theta_true,
+                   "engines4": engines4, "targets": t},
     }
 
 
@@ -310,7 +347,7 @@ def run_level1_check(U: np.ndarray, Y_scal: dict[str, np.ndarray], thetas: np.nd
         y_l1 = np.array([float(r.summary[s]) for s in SCALARS])
         sig = np.maximum(0.01 * np.abs(y_l1), 1e-4)
 
-        cal4 = ("Ubar", "R", "cy", "aspect")
+        cal4 = CAL4
         fixed4 = {k: th[k] for k in ca.NAMES if k not in cal4}
         space4 = ParamSpace([
             Param(k, Uniform(*ca.BOX[k]), role=Role.CALIBRATE if k in cal4 else Role.NUISANCE,
@@ -439,12 +476,28 @@ def main() -> None:
     lines += [
         "",
         "### 4-D subset `(Ubar, R, cy, aspect)` across engines (O2/O3/O4 check)",
-        "| engine | max R-hat | min ESS | all in90 |",
-        "|---|---|---|---|",
+        f"Chain diagnostics are n/a for non-chain engines; converged = "
+        f"max R-hat <= {RHAT_OK} and min chain ESS >= {ESS_OK:.0f}.",
+        "",
+        "| engine | max R-hat | min chain ESS | weight ESS | converged | outside 90% CI |",
+        "|---|---|---|---|---|---|",
     ]
+
+    def _fmt(x, f):
+        return "n/a" if x is None else format(x, f)
+
     for eng, d in cal["engines_4d"].items():
-        all90 = all(v["in90"] for v in d["summary"].values())
-        lines.append(f"| `{eng}` | {d['rhat_max']:.3f} | {d['ess_min']:.0f} | {all90} |")
+        miss = [f"{k} (z={v['z_err']:+.2f})" for k, v in d["summary"].items() if not v["in90"]]
+        conv = "n/a" if d["chains_converged"] is None else ("yes" if d["chains_converged"] else "**no**")
+        lines.append(f"| `{eng}` | {_fmt(d['rhat_max'], '.3f')} | {_fmt(d['ess_min'], '.0f')} | "
+                     f"{d['ess_weights']:.0f} | {conv} | {', '.join(miss) or 'none'} |")
+    lines += [
+        "",
+        "**Caveat:** all coverage statements in section B come from a single held-out run, "
+        "so they are an anecdote, not a coverage test; a calibrated claim needs repeated "
+        "held-out runs (e.g. leave-one-out over the 80 runs) and a coverage rate. "
+        "Coverage from engines whose chains are not converged is not reliable.",
+    ]
     if l1 is not None:
         lines += ["", "## C. Level-1 non-inverse-crime check"]
         for row in l1:
