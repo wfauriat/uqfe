@@ -268,7 +268,8 @@ Safeguards: disjoint directories, spec §9 working agreement, per-WP short repor
 | M1 (U0–U3 + S1–S2) | U side **done and independently verified** (156 tests, ruff clean; PCE-Sobol on Ishigami = analytic values; weighted POD = independent weighted SVD; GP calibration fixed in U3.1; decisions D1–D18 signed off, see `uq/docs/DECISIONS.md`, review in `docs/REVIEW_GATE_B.md`). S1–S2 (package, curved boundary, verification ladder) **done** (A.9) → M1 closed (**updated 2026-12-08**) |
 | M2 (U4 + S3–S5) | solver side done: S3 (A.12), S4 (A.14, verified A.15), S5 (A.13); U4/U5 tested on real solver data (A.8) (**updated 2026-12-08**) |
 | M3 (S6 + first end-to-end study) | **done** on the steady regime with the real adapter `ufe.uq.CylinderModel` (A.13, `S6_STUDY.md`), incl. 5-D geometry campaign (A.14) (**updated 2026-12-08**) |
-| M4–M6 | not started |
+| M4 (U5, unsteady UQ) | **in progress**: joint steady/unsteady campaign run (128/128 OK), unsteady scalar + field surrogates and Sobol analysis, interactive viewer (A.17); calibration on unsteady data not yet done (**updated 2026-12-08**) |
+| M5–M6 | not started |
 
 ### A.2 What exists (all on branch `uqfe`)
 
@@ -500,3 +501,44 @@ Verdict: S4 is cleared for merging `feat/s5-s6` into `uqfe`.
   (`/1..4` still readable; config hashes change with the new field), test `test_snapshot_times_hit_nearest_steps`.
   73 fast tests, ruff clean. `tools/smoke.py` = quick local install check with contour plots.
 * **Not yet run**: the campaign itself. Pipeline smoke-tested on 2 steady + 2 unsteady points (level0, T = 7).
+
+### A.17 Joint campaign run, analysis, renderer and interactive viewer (2026-12-08)
+
+* **Campaign run** on the user's workstation (A.16 design and runner): **128/128 OK** (46 steady, 82 unsteady). The 6 near-critical
+  points predicted in A.16 (17, 29, 31, 49, 83, 124) have only 2 complete periods in their window (49 also `cl_growth` = 1.15):
+  flagged as suspects and left out of training by default. Campaign data stay local (`campaign/` is git-ignored).
+* **Analysis** (`benchmarks/campaign_analysis.py`, report `docs/verification/CAMPAIGN_ANALYSIS.md`; figures regenerated into
+  `campaign/analysis/`). Reads `campaign/runs/*` directly (`results.csv` only holds the last runner invocation), works on partial
+  campaigns, de-duplicates smoke runs. Main results:
+  * **Regime map** from the design labels: GP of Re λ₁ over the 7-D box, CV Q² 0.9965, regime sign correct for 128/128 points;
+    neutral surface Re_c ∈ [36, 73] over the box; DFG circle 48.70 via the GP vs 48.68 from S3 directly. Sobol indices of Re_c
+    (Saltelli on the vectorised GP neutral surface): aspect 0.62, R 0.30, cy 0.10, tilt 0.04, **ν 0.001** (physics check: Re_c
+    depends on geometry and inflow only). A first PCE estimate (degree 4, 6-D, 128 samples) overfitted and gave ν 0.44: replaced.
+  * **Steady** (46 runs in 7-D): Q² cd 0.994, dp 0.992, La 0.992, **cl 0.868** (tilt × aspect × angle interaction, too few
+    points); fields vel 0.996, p 0.991, ω 0.981 (rank 8). Results identical to 5 digits between the container and the workstation.
+  * **Unsteady** (76 runs): Q² St 0.994, cd_mean 0.993, cl_rms 0.984, dp_mean 0.996 (cov90 0.88–0.92); fields vel_mean 0.990,
+    vel_rms 0.980, ω_mean 0.972, ω_rms 0.959, 16-phase velocity cycle **0.927** (rank 10, POD tail 4 %: truncation-limited). Worst
+    field points 10 and 21: aspect 1.23 corner, weakly unstable (Re λ₁ 0.27 / 0.37), i.e. the √(Re − Re_c) amplitude law.
+    Sobol: St ← R 0.58 (blockage) + Ubar 0.38; cd_mean ← aspect 0.57; dp_mean ← Ubar 0.97. Suspects vs the surrogate of the
+    others: |z| < 2 except cd_mean of 83 (2.8), 31 (2.2) and St of 124 (−2.1).
+  * **Linear vs nonlinear**: St/St_lin 1.003 near onset → 1.15 far above (expected); envelope growth rate fittable for 9/82 runs
+    only (strongly unstable points saturate during the inflow ramp), median error 25 %: a weakness of the envelope fit, not of the
+    solver (A.12 matched IPCS growth and eigenvalue to 4e-4); Landau fit with one slope R² 0.49 (constant varies with geometry).
+  * **Across the bifurcation**: one GP of the time-mean drag over both regimes beats the regime-split pair (Q² 0.9977 vs 0.9958):
+    the mean drag is continuous at the Hopf point. The kink test belongs to fluctuation QoIs (cl_rms = 0 on the stable side).
+* **Renderer** (`tools/render_campaign.py`, wraps `tools/render_fields.py` / `render_snapshots.py`, which gained optional
+  `--nondim`, fixed colour limits, frame selection, crop): per design point `i{iii}_fields.png`, `_history.png` (C_D, C_L(t), averaging
+  window), `_cycle_omega.gif` (last 3 periods, 72 frames), optional `_transient_*.gif`; campaign-wide **dimensionless** colour scales
+  (u/Ubar, p/Ubar², ωD/Ubar; signed vorticity at the 90th percentile so the wake is visible); `campaign/viewer/manifest.json`.
+* **Interactive viewer** (`tools/export_viewer_model.py` → `campaign/viewer/model.js`; page `tools/viewer/index.html`, plain HTML/JS,
+  WebGL, opens from file://): sliders on the 7 parameters (optional ±25 % extrapolation), regime classifier (Re λ₁ ± 2σ, P(unsteady),
+  Re_c at the current geometry, auto / forced regime with warnings), per-regime scalar GPs (± 2σ, LOO Q²), field surrogates
+  (weighted POD + shared-kernel GP; steady |u|, p, ω; unsteady animated 16-phase vorticity cycle, mean/rms |u| and ω) drawn on the
+  **predicted morphed mesh** (POD + GP of vertex coordinates over R, cy, aspect, angle), optional GP-std field, design map shaded
+  by the predicted regime, solver images of the nearest run. Every exported GP is re-evaluated with the viewer's formulas and
+  checked against uqkit (worst relative difference 2e-10). Tested headless on a smoke campaign; the full-campaign export runs on the
+  workstation.
+* **Next steps** (proposed, not started): (1) re-run the 6 suspects with `--max-T 80`; (2) onset-aware surrogate inputs
+  (Re λ₁ or Re − Re_c(geometry) and a √ feature) to fix the near-onset failures and model cl_rms across both regimes;
+  (3) rank sweep for the cycle fields (10 → 16 → 24); (4) fix or drop the envelope growth-rate diagnostic; (5) calibration (U5)
+  on unsteady data, then U6–U7.
