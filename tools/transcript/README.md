@@ -49,6 +49,20 @@ parent thread with the full message text.
 * `transcripts/local/` is **git-ignored** (the main human thread contains the user's pastes: user/host names, paths).
 * `transcripts/shared/` is meant to be committed (child-session threads, project work only). The repo may be public: never put personal data there.
 
+## Full project transcript (all platforms, chronological): `assemble.py`
+
+```bash
+python3 tools/transcript/assemble.py --out transcripts/local/full_transcript.html   # read-only on every source
+```
+Merges, in time order, the stores (`transcripts/local`, `transcripts/shared`), the local Claude Code logs not yet in a store,
+the Claude Code sub-agent logs (`<sid>/subagents/agent-*.jsonl`, linked to the parent `Agent` call via `.meta.json`), and the
+Gemini Antigravity CLI conversations (`~/.gemini/antigravity-cli/conversations/<id>.db`, protobuf steps decoded schemalessly;
+thought summaries dropped). Child sessions (orchestrated cloud workers, sub-agents) are folded in at the call that spawned them;
+gaps between sessions list the git commits made in between. The page has a **"my prompts only"** toggle (click a prompt to jump back
+to it in the full view), per-turn folding of assistant turns, search and local time. The session catalogue (which sources, labels,
+parent/child links) is `SESSIONS` at the top of the script, or a JSON file passed with `--sessions`: add a new session there.
+The output contains the human threads: keep it in `transcripts/local/` (git-ignored).
+
 ## Child-session protocol (what a spawned session must do)
 
 ```bash
