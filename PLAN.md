@@ -453,3 +453,22 @@ Safeguards: disjoint directories, spec §9 working agreement, per-WP short repor
   re-run the fast `ufe` and `uqkit` suites and `ruff`, re-run `benchmarks/s4_geometry_study.py` against the
   `S4_STUDY.md` figures, run `code_consistency.py` Part 4, check that the `ufe.run/1..3` configs still load, and check
   that the `Circle` `mesh_id` digests have not changed.
+
+### A.15 Independent verification of S4 (2026-12-08) — passed
+
+Re-run from a clean `uv sync` on `feat/s5-s6` (HEAD 715ad7a):
+
+* `ufe` fast suite **72 passed** (21 slow deselected), `ruff` clean.
+* `benchmarks/s4_geometry_study.py` reproduces `S4_STUDY.md`: Re_c = 39.994 / 48.681 / 64.922 (aspect 0.8 / 1.0 / 1.3);
+  64/64 OK; scalar CV Q² cd 0.9937, cl 0.9223, dp 0.9975, La 0.9914; field Q² 0.9982 / 0.9959 / 0.9879; wide box 9/16 OK +
+  7/16 `MESH_FAIL`. Only timing differs (5.0 s/run vs 2.71 s/run: slower machine); the report figures were left as committed.
+* `docs/theory/checks/code_consistency.py` Part 4 passes (Ellipse projection 5e-17, morpher translation 1.6e-16,
+  same connectivity/template_id, min angle 24.8°, det ratio 0.686).
+* `ufe.run/1..3` configs load (`test_s4_morph.py`); level0/level1 `Circle` `mesh_id` digests are **bit-identical** to the
+  pre-S4 commit b18a27c (`9306e9c65c08df00`, `7f6e05a6310f1aa5`).
+* `uqkit` suite (run from the root env): all pass except `uq/tests/test_surrogate_gp.py::test_baselines_competitive_on_smooth_function`,
+  a pre-existing fragile test (central FD at h=1e-6 on gradients of magnitude ~1e3 gives abs error ~1e-2; the analytic
+  gradient agrees at h=1e-4 to ~1e-7 relative). Not an S4 regression; fix by loosening/step-scaling the test (O-round).
+  Note: running pytest from inside `uq/` uses an unsynced env and fails at collection; run from the repo root.
+
+Verdict: S4 is cleared for merging `feat/s5-s6` into `uqfe`.
