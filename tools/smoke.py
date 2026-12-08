@@ -46,7 +46,7 @@ def _panel(ax, tri, f, title, cmap, sym=False, ncol=40):
 def _plot(res, panels, out):
     tri = _tri(res)
     fig, axs = plt.subplots(len(panels), 1, figsize=(10, 2.6 * len(panels)))
-    for ax, (f, title, cmap, sym) in zip(np.atleast_1d(axs), panels):
+    for ax, (f, title, cmap, sym) in zip(np.atleast_1d(axs), panels, strict=True):
         _panel(ax, tri, f, title, cmap, sym)
     fig.suptitle(out and os.path.basename(out), fontsize=8)
     fig.tight_layout()
