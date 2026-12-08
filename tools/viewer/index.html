@@ -34,10 +34,12 @@
   th:first-child, td:first-child { text-align:left; }
   th { color:var(--muted); font-weight:600; font-size:12px; }
   .fieldbar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:6px; }
+  .pred { max-width:860px; }                  /* GP prediction panel width (canvas keeps its resolution) */
   #glwrap { position:relative; border:1px solid var(--line); background:#fff; }
   #gl { display:block; width:100%; }
-  #cbar { display:block; width:100%; height:34px; margin-top:4px; }
-  .imgs img { max-width:100%; display:block; margin:6px 0; border:1px solid var(--line); }
+  #cbar { display:block; width:100%; height:auto; margin-top:4px; }
+  .imgs img { max-width:min(100%, 860px); display:block; margin:6px 0; border:1px solid var(--line); }
+  .imgs .pair img { max-width:100%; }
   .imgs .pair { display:grid; grid-template-columns: 1fr 1fr; gap:8px; }
   #mini { width:100%; aspect-ratio:1; border:1px solid var(--line); cursor:crosshair; display:block; }
   .legend span { margin-right:10px; }
@@ -114,8 +116,10 @@
         <span id="playbox" hidden><button id="play">❚❚</button> phase <span id="phase"></span></span>
         <span class="note" id="fieldnote"></span>
       </div>
-      <div id="glwrap"><canvas id="gl" width="1400" height="478"></canvas></div>
-      <canvas id="cbar" width="1400" height="68"></canvas>
+      <div class="pred">
+        <div id="glwrap"><canvas id="gl" width="1400" height="478"></canvas></div>
+        <canvas id="cbar" width="1400" height="68"></canvas>
+      </div>
       <div class="note" id="notes"></div>
     </div>
     <div class="card imgs">
