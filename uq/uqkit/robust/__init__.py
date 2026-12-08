@@ -31,10 +31,17 @@ from uqkit.robust.risk import (
     risk_from_config,
 )
 from uqkit.robust.saa import evaluate_risk, saa_solve, tradeoff_sweep
+from uqkit.robust.surrogate_saa import (
+    SurrogateSAAResult,
+    WarpedSurrogate,
+    surrogate_saa,
+    warp_mask,
+)
 
 __all__ = [
     "CVaR", "Constraint", "ExceedProb", "Mean", "MeanStd", "Objective", "Quantile",
     "RiskEstimate", "RiskMeasure", "RobustEvaluationError", "RobustProblem", "RobustResult",
-    "SurrogateRiskEstimate", "UncertainSample", "evaluate_risk", "risk_from_config", "saa_solve",
-    "surrogate_risk", "tradeoff_sweep",
+    "SurrogateRiskEstimate", "SurrogateSAAResult", "UncertainSample", "WarpedSurrogate",
+    "evaluate_risk", "risk_from_config", "saa_solve", "surrogate_risk", "surrogate_saa",
+    "tradeoff_sweep", "warp_mask",
 ]

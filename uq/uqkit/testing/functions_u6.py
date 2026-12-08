@@ -6,6 +6,8 @@
 * :func:`newsvendor_problem` ``J = c x - p min(x, D)``, ``D ~ U(0, 100)``: mean optimum
   ``F^-1((p - c)/p)``, CVaR_alpha optimum ``F^-1((1 - alpha)(p - c)/p)``.
 * :func:`chance_problem` ``min x  s.t.  P(xi > x) <= p``, ``xi ~ N(0, 1)``: ``x* = Phi^-1(1 - p)``.
+* :func:`tail_problem` two design variables, ``xi1 ~ N(0,1)`` whose upper tail penalises ``x2``
+  through a softplus, ``xi2 ~ U(-1,1)``; no closed form (reference = direct SAA).
 * :class:`RobustTestModel` wraps any of the vectorised callables as a ``uqkit`` ``Model`` that
   counts and records calls and can fail on a region (``fail`` predicate on full theta).
 """
@@ -20,7 +22,7 @@ from scipy.stats import norm
 from uqkit.core import Normal, Param, ParamSpace, Result, Role, Status, Uniform
 
 __all__ = ["linear_problem", "linear_risk_constant", "linear_optimum", "newsvendor_problem",
-           "chance_problem", "RobustTestModel"]
+           "chance_problem", "tail_problem", "RobustTestModel"]
 
 
 def linear_problem(x_bounds=(-1.0, 2.0)) -> tuple[ParamSpace, Callable]:
@@ -70,6 +72,19 @@ def chance_problem(x_bounds=(0.0, 4.0)):
     def f(T):
         x, xi = T[:, 0], T[:, 1]
         return {"x": x, "g": xi - x}
+    return space, f
+
+
+def tail_problem():
+    space = ParamSpace((Param("x1", Uniform(0, 1), Role.DESIGN),
+                        Param("x2", Uniform(0, 1), Role.DESIGN),
+                        Param("xi1", Normal(0, 1), Role.UNCERTAIN),
+                        Param("xi2", Uniform(-1, 1), Role.UNCERTAIN)))
+
+    def f(T):
+        x1, x2, a, b = T.T
+        return {"J": (x1 - 0.8) ** 2 + (x2 - 0.6) ** 2 + 0.4 * x1 * a
+                + 0.2 * x2 * np.logaddexp(0, 3 * (a - 0.5)) + 0.2 * b * x1 * x2}
     return space, f
 
 

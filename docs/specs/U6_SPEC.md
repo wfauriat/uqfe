@@ -1,7 +1,7 @@
 # U6 spec: robust optimisation (`uqkit.robust`)
 
 Status: **accepted** (2026-12-08: all defaults of §11 accepted; U6a first). **U6a implemented** (see §12);
-U6b pieces 1–2 (GP covariance, surrogate risk paths) done (§13); pieces 3–4 not started. Branch `uqfe`.
+U6b pieces 1–3 (GP covariance, surrogate risk paths, surrogate SAA) done (§13–§14); piece 4 (`bayes_opt`) not started. Branch `uqfe`.
 Scope = PLAN §10 row **U6** and the "Robust optimisation" row of `UQ_WRAPPER_SPEC.md` §3/§5, refined against what
 U0–U5 actually built (`uq/docs/DECISIONS.md` D1–D20) and what the campaign of PLAN A.16–A.17 says about cost.
 Sections marked **[decide]** need a yes/no from the user/orchestrator before implementation.
@@ -272,3 +272,15 @@ than this code base does).
   paths cover at 0.90–1.00 for a bounded ξ; **CVaR with an unbounded ξ needs the GP in Gaussian coordinates** (unit-cube GP:
   coverage 0.80 → 0.47 as data grows; warped: 0.93–1.00). Proposed for piece 3: input warping of unbounded uncertain
   marginals inside `surrogate_saa`.
+
+## 14. Outcome of U6b piece 3 — `surrogate_saa` (2026-12-08)
+
+* `uq/uqkit/robust/surrogate_saa.py` (`surrogate_saa`, `WarpedSurrogate`, `warp_mask`, `SurrogateSAAResult`); decisions D24.
+  Tests `uq/tests/test_robust_surrogate_saa.py` (6, ~20 s). Fixture `tail_problem` (2 design variables, Normal ξ with a
+  tail penalty on x₂).
+* Changes from §4.2: convergence uses the constraint **band width**, not P(feasible) ≥ 0.9 (impossible at an active
+  constraint); `min_iter = 2`; infill score floor 0.1 so Quantile/one-hot measures still spread points; training and
+  verification runs counted separately.
+* Results (`benchmarks/u6b_surrogate_saa_demo.py`, ~60 s → `docs/verification/u6b_ssaa_{iterations,tail}.png`,
+  `u6b_surrogate_saa.json`): 1-D tail problem 26 runs vs 41,472 for direct SAA (x* 0.303 vs 0.302, z = −0.03);
+  2-D tail problem over 8 seeds, warped: 36–68 runs (vs 106,240), regret ≤ 0.0036; unit-cube GP: regret up to 0.05.

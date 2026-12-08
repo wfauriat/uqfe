@@ -559,3 +559,8 @@ Verdict: S4 is cleared for merging `feat/s5-s6` into `uqfe`.
   9 tests; figures `docs/verification/u6b_*.png`. Finding: CVaR intervals need the joint covariance, and an unbounded
   uncertain input needs the GP in Gaussian coordinates (proposed for `surrogate_saa`). Next: pieces 3 (`surrogate_saa`)
   and 4 (`bayes_opt`).
+* **U6b piece 3 done (2026-12-08)**: `surrogate_saa` with risk-aware infill and Gaussian-coordinate warping of unbounded
+  inputs (D24, spec §14); 6 tests; figures `docs/verification/u6b_ssaa_*.png`. Tail test problems: 26–68 model runs
+  instead of 40,000–106,000 for direct SAA, regret ≤ 0.004. Note for U6-I: a `Dataset` initial design is only usable
+  for rows whose non-joint parameters equal `fixed`/nominal, so campaign parameters that varied (e.g. R) must be
+  declared DESIGN or UNCERTAIN, not fixed. Next: piece 4 (`bayes_opt`) or U6-I directly.
