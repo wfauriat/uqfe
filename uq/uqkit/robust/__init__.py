@@ -12,6 +12,7 @@ Design variables are optimised in their unit cube; DESIGN / UNCERTAIN roles of t
 ``ParamSpace`` define the split (see :mod:`uqkit.robust.problem`).
 """
 
+from uqkit.robust.paths import SurrogateRiskEstimate, surrogate_risk
 from uqkit.robust.problem import (
     Constraint,
     Objective,
@@ -34,5 +35,6 @@ from uqkit.robust.saa import evaluate_risk, saa_solve, tradeoff_sweep
 __all__ = [
     "CVaR", "Constraint", "ExceedProb", "Mean", "MeanStd", "Objective", "Quantile",
     "RiskEstimate", "RiskMeasure", "RobustEvaluationError", "RobustProblem", "RobustResult",
-    "UncertainSample", "evaluate_risk", "risk_from_config", "saa_solve", "tradeoff_sweep",
+    "SurrogateRiskEstimate", "UncertainSample", "evaluate_risk", "risk_from_config", "saa_solve",
+    "surrogate_risk", "tradeoff_sweep",
 ]

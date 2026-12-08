@@ -555,3 +555,7 @@ Verdict: S4 is cleared for merging `feat/s5-s6` into `uqfe`.
   Full `uqkit` suite: all green except the pre-existing fragile FD test noted in A.15.
 * **Next**: U6b (GP `return_cov`, `surrogate_saa`, `bayes_opt`; spec §4.2–4.3, tests T7–T9), then the integration
   study U6-I (spec §10: minimise CVaR₀.₉ of mean drag over aspect/angle, P(shedding) ≤ 5 %, seeded by the campaign).
+* **U6b pieces 1–2 done (2026-12-08)**: GP predictive covariance + posterior paths, `surrogate_risk` (D22–D23, spec §13);
+  9 tests; figures `docs/verification/u6b_*.png`. Finding: CVaR intervals need the joint covariance, and an unbounded
+  uncertain input needs the GP in Gaussian coordinates (proposed for `surrogate_saa`). Next: pieces 3 (`surrogate_saa`)
+  and 4 (`bayes_opt`).

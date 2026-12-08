@@ -1,7 +1,7 @@
 # U6 spec: robust optimisation (`uqkit.robust`)
 
 Status: **accepted** (2026-12-08: all defaults of §11 accepted; U6a first). **U6a implemented** (see §12);
-U6b not started. Branch `uqfe`.
+U6b pieces 1–2 (GP covariance, surrogate risk paths) done (§13); pieces 3–4 not started. Branch `uqfe`.
 Scope = PLAN §10 row **U6** and the "Robust optimisation" row of `UQ_WRAPPER_SPEC.md` §3/§5, refined against what
 U0–U5 actually built (`uq/docs/DECISIONS.md` D1–D20) and what the campaign of PLAN A.16–A.17 says about cost.
 Sections marked **[decide]** need a yes/no from the user/orchestrator before implementation.
@@ -262,3 +262,13 @@ all-failing problems return `status` instead of raising; roles/`fixed`/`nominal`
 surrogate risk gradients equal FD to 1e-3 and drive L-BFGS-B on a GP; the κ-sweep traces the analytic front.
 Size: ≈ 1,600 lines including docstrings and tests (estimate was 650; the spec's LOC figures count lines more tightly
 than this code base does).
+
+## 13. Outcome of U6b pieces 1–2 (2026-12-08)
+
+* `GaussianProcess.predict(..., return_cov=True)` and `GaussianProcess.sample_paths` (D22; equal to sklearn's
+  covariance to 1e-15); `uqkit.robust.surrogate_risk` (D23). Tests: `uq/tests/test_robust_paths.py` (9, ~4.5 s).
+* Demo `benchmarks/u6b_surrogate_risk_demo.py` (≈ 40 s) → `docs/verification/u6b_{paths,risk_hist,risk_curve,coverage}.png`
+  and `u6b_surrogate_risk.json`. Joint paths are necessary (independent draws: 20–57 % coverage at 8–12 runs); joint
+  paths cover at 0.90–1.00 for a bounded ξ; **CVaR with an unbounded ξ needs the GP in Gaussian coordinates** (unit-cube GP:
+  coverage 0.80 → 0.47 as data grows; warped: 0.93–1.00). Proposed for piece 3: input warping of unbounded uncertain
+  marginals inside `surrogate_saa`.

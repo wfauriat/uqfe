@@ -60,6 +60,16 @@ def _chol(Ky: np.ndarray, scale: float) -> tuple[np.ndarray, np.ndarray]:
     raise LinAlgError("covariance matrix is not positive definite even with jitter")
 
 
+def _sqrt_psd(C: np.ndarray) -> np.ndarray:
+    """A factor ``A`` with ``A A^T ~= C`` for a PSD (up to rounding) covariance."""
+    scale = max(float(np.max(np.diag(C))), 1e-300)
+    try:
+        return _chol(C, scale * 1e-10)[0]
+    except LinAlgError:
+        lam, V = np.linalg.eigh(C)
+        return V * np.sqrt(np.clip(lam, 0.0, None))
+
+
 class _Core:
     """One kernel with one hyperparameter set, ``m`` right-hand sides sharing it."""
 
@@ -186,6 +196,29 @@ class _Core:
         if include_noise:
             var = var + self.sn2
         return mean, var
+
+    def predict_cov(self, Us, include_noise: bool):
+        """Posterior covariance ``(n*, n*)`` of the latent f (standardised units).
+
+        ``cov = K** - k*^T K_y^-1 k*``, symmetrised; the diagonal is floored exactly like
+        :meth:`predict` (so ``diag(cov) == var``), ``include_noise`` adds ``sn2 I``.
+        """
+        ks, _ = self._cross(Us)
+        Q = (Us[:, None, :] - Us[None, :, :]) ** 2 / self.ls**2
+        kss, _ = kernel_and_g(self.kernel, Q.sum(-1))
+        v = solve_triangular(self.L, ks.T, lower=True)
+        cov = self.s2 * kss - v.T @ v
+        cov = 0.5 * (cov + cov.T)
+        raw = np.diag(cov).copy()
+        floor = self.s2 * max(self.nugget, 1e-12)
+        if np.any(raw < -1e-10 * self.s2):
+            warnings.warn("GaussianProcess: negative predictive variance (ill-conditioned "
+                          "covariance); floored at nugget * signal variance", UserWarning,
+                          stacklevel=3)
+        cov[np.diag_indices_from(cov)] = np.maximum(raw, floor)
+        if include_noise:
+            cov[np.diag_indices_from(cov)] += self.sn2
+        return cov
 
     def gradient(self, Us):
         """``d mean / d u``: shape ``(n*, m, d)`` (centred mean, constant offset irrelevant)."""
@@ -325,9 +358,25 @@ class GaussianProcess:
     def _shape(self, A):
         return A[:, 0] if self._was_1d else A
 
-    def predict(self, U, return_std: bool = False, include_noise: bool = False):
-        """Posterior mean (and std) at ``U``.  ``include_noise`` adds ``sn2`` (observation std)."""
+    def predict(self, U, return_std: bool = False, include_noise: bool = False,
+                return_cov: bool = False):
+        """Posterior mean (and std) at ``U``.  ``include_noise`` adds ``sn2`` (observation std).
+
+        ``return_cov=True`` returns ``(mean, cov)`` with the full posterior covariance over the
+        rows of ``U``: ``(n, n)`` for 1D ``Y``, else ``(m, n, n)`` (one per output; outputs are
+        independent a posteriori).  ``diag(cov) == std**2``.  Exclusive with ``return_std``.
+        """
         U = check_points(U, self.d_)
+        if return_cov:
+            if return_std:
+                raise ValueError("return_std and return_cov are exclusive (std = sqrt(diag))")
+            mean = self.predict(U)
+            covs = np.empty((self.m_, U.shape[0], U.shape[0]))
+            for cols, c in zip(self._groups, self._cores, strict=True):
+                cc = c.predict_cov(U, include_noise) * c.scale**2
+                for j in np.atleast_1d(cols):
+                    covs[j] = cc
+            return mean, (covs[0] if self._was_1d else covs)
         mean = np.empty((U.shape[0], self.m_))
         var = np.empty_like(mean)
         for cols, c in zip(self._groups, self._cores, strict=True):
@@ -338,6 +387,20 @@ class GaussianProcess:
         if not return_std:
             return self._shape(mean)
         return self._shape(mean), self._shape(np.sqrt(var))
+
+    def sample_paths(self, U, n_samples: int, seed=0, include_noise: bool = False
+                     ) -> np.ndarray:
+        """Joint posterior draws over the rows of ``U``: ``(n_samples, n)`` for 1D ``Y``,
+        else ``(n_samples, n, m)``.  Uses a jittered Cholesky factor of :meth:`predict`'s
+        ``return_cov`` (eigenvalue clipping if the factorisation still fails)."""
+        rng = np.random.default_rng(seed)
+        mean, cov = self.predict(U, return_cov=True, include_noise=include_noise)
+        mean2 = mean[:, None] if self._was_1d else mean
+        covs = cov[None] if self._was_1d else cov
+        out = np.empty((n_samples, *mean2.shape))
+        for j, C in enumerate(covs):
+            out[:, :, j] = mean2[:, j] + rng.standard_normal((n_samples, len(C))) @ _sqrt_psd(C).T
+        return out[:, :, 0] if self._was_1d else out
 
     def gradient(self, U) -> np.ndarray:
         """Analytic gradient of the posterior mean: ``(n, d)`` for 1D ``Y``, else ``(n, m, d)``."""
