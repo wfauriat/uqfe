@@ -1,6 +1,7 @@
 # U6 spec: robust optimisation (`uqkit.robust`)
 
-Status: **proposal for review, no code yet** (2026-12-08, branch `uqfe`).
+Status: **accepted** (2026-12-08: all defaults of §11 accepted; U6a first). **U6a implemented** (see §12);
+U6b not started. Branch `uqfe`.
 Scope = PLAN §10 row **U6** and the "Robust optimisation" row of `UQ_WRAPPER_SPEC.md` §3/§5, refined against what
 U0–U5 actually built (`uq/docs/DECISIONS.md` D1–D20) and what the campaign of PLAN A.16–A.17 says about cost.
 Sections marked **[decide]** need a yes/no from the user/orchestrator before implementation.
@@ -57,7 +58,7 @@ landscape instead of noise.
 
 **Statistical honesty.** In-sample `ρ̂_N(x*)` is optimistically biased. Every solve reports an **out-of-sample**
 estimate at x* on an independent sample: MC → bootstrap CI over ξ rows; RQMC → `R` independent scrambles, CI from the
-replicate spread (default R = 8). Reported: in-sample, out-of-sample, CI, `optimism = in − out`.
+replicate spread (default R = 8). Reported: in-sample, out-of-sample, CI, `optimism = out − in` (≥ 0 expected).
 
 ## 3. Public interface (sketch)
 
@@ -236,3 +237,28 @@ U6b: U6a tests green and reviewed. **[decide]** both, or U6a only first.
 1. GP predictive covariance addition (§6.1). 2. Quantile form as the default for chance constraints (§2).
 3. Default `failure="penalize"` (§5). 4. Scope U6a + U6b now, or U6a first (§9). 5. Integration problem of §10
 (design/uncertain split, objective, constraint) or another one. 6. Sizes accepted (≈ 1,200 LOC vs 600 planned).
+
+## 12. Outcome of U6a (2026-12-08)
+
+Implemented in `uq/uqkit/robust/` (`risk.py`, `problem.py`, `saa.py`, `result.py`), fixtures in
+`uq/uqkit/testing/functions_u6.py`, tests `uq/tests/test_robust_risk.py` (26) and `test_robust_saa.py` (26): all green
+in a few seconds; ruff clean. Decisions and deviations: `uq/docs/DECISIONS.md` **D21**.
+
+Measured on the known-answer problems (N = 256 Sobol unless stated; x found vs exact):
+
+| Case | Method (auto) | x | exact |
+|---|---|---|---|
+| Mean | L-BFGS-B (FD) | 1.0001 | 1 |
+| MeanStd(1) / MeanStd(2) | L-BFGS-B | 0.501 / 0.0019 | 0.5 / 0 |
+| Quantile(0.9) | Nelder–Mead | 0.3602 | 0.3592 |
+| CVaR(0.9) / CVaR(0.95) | Nelder–Mead | 0.1244 / 0.0 | 0.1225 / 0 |
+| CVaR(0.9), N = 4096 | Nelder–Mead | within 3e-3 | 0.1225 |
+| Newsvendor mean / CVaR(0.9), N = 1024 | auto, COBYLA, DE | 75.04 / 7.47 | 75 / 7.5 |
+| Chance constraint, quantile form / smoothed | COBYLA / SLSQP | 1.638 / 1.651 | 1.6449 |
+
+Also verified: RQMC 90 % intervals cover the analytic CVaR in ≥ 34/40 seeds; the mean SAA optimism over 30 MC samples
+of size 32 is positive; penalised failure regions are avoided (optimum moves to the region boundary); infeasible and
+all-failing problems return `status` instead of raising; roles/`fixed`/`nominal` embedding reaches the model; analytic
+surrogate risk gradients equal FD to 1e-3 and drive L-BFGS-B on a GP; the κ-sweep traces the analytic front.
+Size: ≈ 1,600 lines including docstrings and tests (estimate was 650; the spec's LOC figures count lines more tightly
+than this code base does).

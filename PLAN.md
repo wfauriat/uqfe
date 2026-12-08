@@ -269,7 +269,8 @@ Safeguards: disjoint directories, spec §9 working agreement, per-WP short repor
 | M2 (U4 + S3–S5) | solver side done: S3 (A.12), S4 (A.14, verified A.15), S5 (A.13); U4/U5 tested on real solver data (A.8) (**updated 2026-12-08**) |
 | M3 (S6 + first end-to-end study) | **done** on the steady regime with the real adapter `ufe.uq.CylinderModel` (A.13, `S6_STUDY.md`), incl. 5-D geometry campaign (A.14) (**updated 2026-12-08**) |
 | M4 (U5, unsteady UQ) | **in progress**: joint steady/unsteady campaign run (128/128 OK), unsteady scalar + field surrogates and Sobol analysis, interactive viewer (A.17); calibration on unsteady data not yet done (**updated 2026-12-08**) |
-| M5–M6 | not started |
+| M5 (U6–U7) | **started**: U6 spec accepted, U6a (risk measures + SAA) done (A.18); U6b, U7 not started |
+| M6 | not started |
 
 ### A.2 What exists (all on branch `uqfe`)
 
@@ -542,3 +543,15 @@ Verdict: S4 is cleared for merging `feat/s5-s6` into `uqfe`.
   (Re λ₁ or Re − Re_c(geometry) and a √ feature) to fix the near-onset failures and model cl_rms across both regimes;
   (3) rank sweep for the cycle fields (10 → 16 → 24); (4) fix or drop the envelope growth-rate diagnostic; (5) calibration (U5)
   on unsteady data, then U6–U7.
+
+### A.18 U6 spec accepted, U6a done (2026-12-08)
+
+* Spec `docs/specs/U6_SPEC.md` (robust optimisation): risk measures, common-random-number SAA, surrogate SAA with
+  risk-aware infill, constrained noisy BO, cost table (§7: direct SAA on unsteady runs is infeasible, ~190 CPU-h;
+  surrogate SAA seeded by the A.16 campaign ≈ 110 new runs). **All defaults of §11 accepted by the user; U6a first.**
+* **U6a implemented** in `uq/uqkit/robust/` (risk measures with weight gradients, `RobustProblem` with roles /
+  cache / failure policies, `saa_solve`, `evaluate_risk`, `tradeoff_sweep`); 52 tests (`uq/tests/test_robust_*.py`)
+  green in a few seconds, ruff clean; known optima reproduced (spec §12). Decisions: `uq/docs/DECISIONS.md` D21.
+  Full `uqkit` suite: all green except the pre-existing fragile FD test noted in A.15.
+* **Next**: U6b (GP `return_cov`, `surrogate_saa`, `bayes_opt`; spec §4.2–4.3, tests T7–T9), then the integration
+  study U6-I (spec §10: minimise CVaR₀.₉ of mean drag over aspect/angle, P(shedding) ≤ 5 %, seeded by the campaign).
