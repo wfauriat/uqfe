@@ -1,4 +1,4 @@
-"""Robust optimisation under uncertainty (U6a): risk measures and sample-average approximation.
+"""Robust optimisation under uncertainty (U6): risk measures, SAA, surrogate SAA, Bayesian opt.
 
 Typical use::
 
@@ -12,6 +12,7 @@ Design variables are optimised in their unit cube; DESIGN / UNCERTAIN roles of t
 ``ParamSpace`` define the split (see :mod:`uqkit.robust.problem`).
 """
 
+from uqkit.robust.bo import BayesOptResult, bayes_opt, expected_improvement
 from uqkit.robust.paths import SurrogateRiskEstimate, surrogate_risk
 from uqkit.robust.problem import (
     Constraint,
@@ -39,9 +40,9 @@ from uqkit.robust.surrogate_saa import (
 )
 
 __all__ = [
-    "CVaR", "Constraint", "ExceedProb", "Mean", "MeanStd", "Objective", "Quantile",
-    "RiskEstimate", "RiskMeasure", "RobustEvaluationError", "RobustProblem", "RobustResult",
-    "SurrogateRiskEstimate", "SurrogateSAAResult", "UncertainSample", "WarpedSurrogate",
-    "evaluate_risk", "risk_from_config", "saa_solve", "surrogate_risk", "surrogate_saa",
-    "tradeoff_sweep", "warp_mask",
+    "BayesOptResult", "CVaR", "Constraint", "ExceedProb", "Mean", "MeanStd", "Objective",
+    "Quantile", "RiskEstimate", "RiskMeasure", "RobustEvaluationError", "RobustProblem",
+    "RobustResult", "SurrogateRiskEstimate", "SurrogateSAAResult", "UncertainSample",
+    "WarpedSurrogate", "bayes_opt", "evaluate_risk", "expected_improvement", "risk_from_config",
+    "saa_solve", "surrogate_risk", "surrogate_saa", "tradeoff_sweep", "warp_mask",
 ]

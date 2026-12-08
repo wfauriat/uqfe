@@ -77,3 +77,12 @@ variant of spec §10 was dropped because campaign data shows it is a corner solu
 the campaign box (Uniform); the probability law of ξ is carried only by the CRN sample given in those
 coordinates.  This decouples "where the GP lives" (data reuse) from "what the uncertainty is" and lets any
 campaign be reused for any narrower law without new runs.  Results and costs: spec §15.
+
+**D26 `uqkit.robust.bayes_opt` (U6b piece 4).** Constrained log-EI BO over `u_x` of the design-level risk, GP per
+risk and per constraint margin; `sampling="crn"` (default, one fixed ξ sample, interpolating GP: BO solves the
+SAA problem exactly) or `"fresh"` (new Sobol sample per design, bootstrap-variance noise, best posterior mean
+returned: targets the true risk and averages out SAA sample error).  Bootstrap noise on a CRN sample is rejected
+(correlated errors, see spec §16).  Initial design `max(4, 2 d_x + 2)` scrambled Sobol; candidates + L-BFGS-B
+polish; batches by a Gaussian local penaliser of radius half the smallest length scale; failures imputed
+pessimistically.  T8 is restated against the SAA optimum / true regret because the N = 64 SAA error exceeds the
+spec's 0.05 tolerance (spec §16).

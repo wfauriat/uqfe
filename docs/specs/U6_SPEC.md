@@ -1,7 +1,7 @@
 # U6 spec: robust optimisation (`uqkit.robust`)
 
 Status: **accepted** (2026-12-08: all defaults of §11 accepted; U6a first). **U6a implemented** (see §12);
-U6b pieces 1–3 (GP covariance, surrogate risk paths, surrogate SAA) done (§13–§14); piece 4 (`bayes_opt`) not started. Branch `uqfe`.
+U6b pieces 1–3 (GP covariance, surrogate risk paths, surrogate SAA) done (§13–§14); piece 4 (`bayes_opt`) done (§16); integration study U6-I done (§15). Branch `uqfe`.
 Scope = PLAN §10 row **U6** and the "Robust optimisation" row of `UQ_WRAPPER_SPEC.md` §3/§5, refined against what
 U0–U5 actually built (`uq/docs/DECISIONS.md` D1–D20) and what the campaign of PLAN A.16–A.17 says about cost.
 Sections marked **[decide]** need a yes/no from the user/orchestrator before implementation.
@@ -323,3 +323,49 @@ varied them.
 * Angle is a nearly flat direction (it shifts neither c_D nor Re_c measurably in this box), so the angle of both
   optima is weakly determined; the decision is the aspect, set by the 5 % shedding boundary.
 * Deterministic design on nominal conditions sheds 42 % of the time; robustness costs 8 % of guaranteed drag.
+
+## 16. Outcome of U6b piece 4 — `bayes_opt` (2026-12-08)
+
+`uqkit/robust/bo.py`: `bayes_opt(prob, xi=None, max_evals=30, n_init=None, batch=1, sampling="crn"|"fresh",
+noise="auto", n_boot=64, n_candidates=None, n_polish=5, surrogate_factory=None, seed=0, feas_tol=1e-6,
+x_init=None) -> BayesOptResult` (a `RobustResult` + `surrogates` {"risk", "margin_k"} + `n_design_evals`;
+`history` adds `acq` and `noise_var`); `expected_improvement(mu, sd, best)`.  Tests
+`uq/tests/test_robust_bo.py` (9); demo `benchmarks/u6b_bayes_opt_demo.py` → `docs/verification/u6b_bo_branin.png`,
+`u6b_bo_noisy.png`, `u6b_bayes_opt.json` (≈ 1 min).
+
+Implemented as §4.3 with these changes:
+
+* **Two sampling modes.** `"crn"` (default): one fixed ξ sample for every design, so ρ̂(x) is the deterministic SAA
+  risk and the GP interpolates it (no noise).  `"fresh"`: a new scrambled-Sobol sample of size N per design
+  (seed `[seed, 17, i]`), ρ̂(x) is a noisy estimate of the *true* risk, GP noise per point = bootstrap variance;
+  final design = lowest GP posterior mean among evaluated feasible points (feasibility from the margin GPs'
+  means).  The spec's "bootstrap noise on a CRN sample" was tried and dropped: CRN errors are correlated across
+  x, so independent-noise smoothing only blurs the SAA function it should match (one seed in five ended at
+  0.191 vs SAA optimum 0.131).
+* Constraint GPs model the **margins** (≥ 0 feasible), so `<=`/`>=` need no special-casing.
+* Acquisition: log of constrained EI (stable log-EI tail: direct form for z > −25, Mills-ratio series beyond);
+  dense Sobol candidates (512·d_x, ≤ 4096) + L-BFGS-B polish of the best 5 with an FD gradient (the
+  analytic EI gradient was not needed); a design is never re-evaluated.
+* Failed design evaluations are imputed at worst observed + 10 % of the range (risk) or below the worst
+  margin (constraints) and kept in the GP fit.
+
+**T8 restated.** |x − x*| < 0.05 against the *true* optimum with N = 64 is not achievable by any method:
+ρ is flat at x* (slope 0, curvature 2) and the N = 64 SAA optimum itself is up to 0.076 away.  The tests
+check what BO can be held to: CRN — BO matches the SAA optimum of the same sample within 0.02 and true regret
+< 0.01; fresh — true regret < 0.02; chance constraint — CRN equals the SAA answer, fresh within 0.06 of 1.6449.
+
+**Results.**
+
+| test | result |
+|---|---|
+| T7 Branin, 40 evals | 5/5 seeds ≤ 0.41 (best 0.3979, gap 1e-6–1e-4); Sobol random search: 1/5 |
+| T7 Rosenbrock 2-D, 60 evals | 5/5 seeds ≤ 0.1 (0.0005–0.0035) |
+| T8 linear CVaR₀.₉, 25 × 64 | crn = SAA optimum (≤ 0.012), true regret ≤ 0.006; fresh regret ≤ 0.013 |
+| chance, 20 × 64, 8 seeds | RMS error vs 1.6449: direct SAA 0.080, crn 0.080 (identical), **fresh 0.030** |
+| tail problem, CVaR₀.₉ N = 256, 5 seeds | regret vs direct SAA (106,240 runs): bayes_opt 7,680 runs, ≤ 2e-7; surrogate_saa 36–68 runs, ≤ 4e-3 |
+
+Reading: on a fixed sample BO is a cheap exact solver of the SAA problem (≈ 14× fewer runs than direct SAA on
+the tail problem); `surrogate_saa` is another 100× cheaper when the joint surrogate is good, at a regret of
+1e-4–4e-3.  The fresh mode is the only route here that averages out the SAA sample error (chance constraint:
+RMS 0.030 vs 0.080), at the cost of noise on flat objectives.  Robust test suite: 76 tests, 64 s (Branin T7 is
+14 s of it), slightly over the 60 s budget of §8.

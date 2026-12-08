@@ -269,7 +269,7 @@ Safeguards: disjoint directories, spec §9 working agreement, per-WP short repor
 | M2 (U4 + S3–S5) | solver side done: S3 (A.12), S4 (A.14, verified A.15), S5 (A.13); U4/U5 tested on real solver data (A.8) (**updated 2026-12-08**) |
 | M3 (S6 + first end-to-end study) | **done** on the steady regime with the real adapter `ufe.uq.CylinderModel` (A.13, `S6_STUDY.md`), incl. 5-D geometry campaign (A.14) (**updated 2026-12-08**) |
 | M4 (U5, unsteady UQ) | **in progress**: joint steady/unsteady campaign run (128/128 OK), unsteady scalar + field surrogates and Sobol analysis, interactive viewer (A.17); calibration on unsteady data not yet done (**updated 2026-12-08**) |
-| M5 (U6–U7) | **started**: U6 spec accepted, U6a (risk measures + SAA) done (A.18); U6b pieces 1–3 and U6-I done (A.18); `bayes_opt`, U7 not started |
+| M5 (U6–U7) | **started**: U6 spec accepted, U6a (risk measures + SAA) done (A.18); U6 complete (U6a, U6b pieces 1–4, U6-I; A.18); U7 not started |
 | M6 | not started |
 
 ### A.2 What exists (all on branch `uqfe`)
@@ -565,3 +565,4 @@ Verdict: S4 is cleared for merging `feat/s5-s6` into `uqfe`.
   for rows whose non-joint parameters equal `fixed`/nominal, so campaign parameters that varied (e.g. R) must be
   declared DESIGN or UNCERTAIN, not fixed. Next: piece 4 (`bayes_opt`) or U6-I directly.
 * **U6-I done (2026-12-08)**: robust drag element on the cylinder (spec §15, D25): max CVaR₀.₉ lower tail of c_D s.t. P(shed) ≤ 5 %, seeded with the 128 campaign points; 32 new runs to converge, true P(shed) 4.7 % at the robust optimum vs 42 % for the nominal optimum. Next: `bayes_opt` (U6b piece 4) or U7.
+* **U6b piece 4 done (2026-12-08)**: `bayes_opt` (D26, spec §16), constrained log-EI with "crn" (exact SAA solver) and "fresh" (noisy, targets the true risk) sampling; T7 Branin/Rosenbrock 5/5 seeds; 9 tests; figures `docs/verification/u6b_bo_*.png`. U6 complete; next: U7.
