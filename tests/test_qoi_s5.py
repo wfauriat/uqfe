@@ -195,3 +195,21 @@ def test_unsteady_re_sweep_phase_invariant_smoothness():
     assert sts[0] < sts[1] < sts[2]
     assert cl_rmss[0] < cl_rmss[1] < cl_rmss[2]
     assert np.all(np.isfinite(cd_means))
+
+
+def test_inverse_map_reports_non_convergence():
+    from ufe.qoi import _inverse_map
+
+    # Curved P2 triangle: vertices + edge midpoints (with curved hypotenuse midpoint)
+    X = np.array([
+        [0.0, 0.0],
+        [1.0, 0.0],
+        [0.0, 1.0],
+        [0.5, 0.0],
+        [0.6, 0.6],
+        [0.0, 0.5],
+    ])
+    xi = _inverse_map(X, np.array([0.3, 0.3]))
+    assert np.all(np.isfinite(xi))
+    with pytest.raises(RuntimeError, match="did not converge"):
+        _inverse_map(X, np.array([0.3, 0.3]), maxit=1, tol=1e-15)

@@ -66,16 +66,25 @@ def _inverse_map(X: np.ndarray, x: np.ndarray, tol: float = 1e-13, maxit: int = 
     xi = np.linalg.solve(J, x - a)
     if len(X) == 3:
         return xi
+    dxi = np.zeros(2)
     for _ in range(maxit):
         L = np.array([[1 - xi[0] - xi[1], xi[0], xi[1]]])
         phi, d = lagrange(2, L)
         r = phi[0] @ X - x
         J = X.T @ d[0]
-        dxi = np.linalg.solve(J, r)
+        try:
+            dxi = np.linalg.solve(J, r)
+        except np.linalg.LinAlgError as exc:
+            raise RuntimeError(f"inverse isoparametric map singular Jacobian at xi={xi.tolist()}") from exc
         xi = xi - dxi
+        if not np.all(np.isfinite(xi)):
+            raise RuntimeError("inverse isoparametric map diverged to non-finite coordinates")
         if np.max(np.abs(dxi)) < tol:
-            break
-    return xi
+            return xi
+    raise RuntimeError(
+        f"inverse isoparametric map did not converge in {maxit} iterations "
+        f"(max|dxi|={float(np.max(np.abs(dxi))):.2e})"
+    )
 
 
 def locate(space: Space, x: np.ndarray, tol: float = 1e-9) -> tuple[int, np.ndarray]:
@@ -87,13 +96,22 @@ def locate(space: Space, x: np.ndarray, tol: float = 1e-9) -> tuple[int, np.ndar
     lo, hi = V.min(axis=1) - 0.3 * h[:, None], V.max(axis=1) + 0.3 * h[:, None]
     cand = np.where(np.all((x >= lo) & (x <= hi), axis=1))[0]
     best = None
+    n_failed = 0
     for c in cand:
-        xi = _inverse_map(_cell_nodes(space, c), x)
+        try:
+            xi = _inverse_map(_cell_nodes(space, c), x)
+        except RuntimeError:
+            n_failed += 1
+            continue
         L = np.array([1 - xi[0] - xi[1], xi[0], xi[1]])
         if L.min() >= -tol:
             return int(c), L
         if best is None or L.min() > best[2]:
             best = (int(c), L, L.min())
+    if best is None and n_failed > 0:
+        raise RuntimeError(
+            f"inverse isoparametric map failed to converge on all {n_failed} candidate cells for {x.tolist()}"
+        )
     raise ValueError(f"point {x.tolist()} is outside the mesh (closest candidate min(L) = "
                      f"{best[2] if best else float('nan'):.2e})")
 
