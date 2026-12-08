@@ -100,7 +100,7 @@
 \title{\textbf{Owned finite-element flow solver, wrapped in UQ}\\[2pt]
 \large Companion theory document: the formalism and the mathematical issues of the cylinder-in-a-channel toy problem}
 \author{}
-\date{Living document --- first version 2026-12-07; updated for work packages S1--S2 (solver package, curved elements, verification ladder) and S3 (Newton, sensitivities, linear stability)}
+\date{Living document --- first version 2026-12-07; updated for work packages S1--S2 (solver package, curved elements, verification ladder), S3 (Newton, sensitivities, linear stability) and S4--S6 (case spec and morphing, phase-invariant outputs, \texttt{uqkit} adapter; 2026-12-08)}
 
 \begin{document}
 \maketitle
@@ -110,17 +110,18 @@ This document explains, for a reader who is scientifically trained but not neces
 behind the flow solver of this repository: two-dimensional incompressible flow around a cylinder in a channel (the von K\'arm\'an street), discretised with
 Taylor--Hood finite elements on triangles with isoparametric curved cells along the cylinder, advanced in time with an incremental pressure-correction scheme, and
 solved for steady states with Newton's method on the coupled system, differentiated with respect to its parameters (implicit-function theorem) and analysed for linear stability (critical Reynolds number);
-a ladder of exact and manufactured solutions verifies the convergence orders. It also records where this formalism creates
-difficulties for the planned uncertainty-quantification (UQ) layer. Every section carries a status tag saying whether what it describes exists in the code
+a ladder of exact and manufactured solutions verifies the convergence orders. Geometry uncertainty is handled by morphing one fixed-topology template mesh (harmonic extension, circular or elliptical obstacle), the limit cycle is reduced to phase-invariant outputs
+(mass-weighted fields, period-complete statistics, phase-locked harmonics), and the solver is exposed to the uncertainty-quantification (UQ) layer through a small model contract with exact gradients (\cref{sec:uqiface}). It also records where this formalism creates
+difficulties for the UQ layer. Every section carries a status tag saying whether what it describes exists in the code
 (\tImp), is a planned work package (\tPlan{Sn}), a longer-term possibility (\tFut) or an unfinished sketch (\tProv).
-The UQ-side mathematics is deliberately not developed here yet (\cref{sec:uq}).
+The mathematics of the UQ library itself is only developed as far as the solver interface needs it (\cref{sec:uqiface}); the rest stays provisional (\cref{sec:uq}).
 \end{abstract}
 
 \subsection*{How to read this document}
 \begin{itemize}
 \item \textbf{Status tags.} \tImp\ exists in the solver package \texttt{src/ufe} and the equations are meant to match the code line by line. The prototype \texttt{toy/} is its frozen predecessor:
 on the prototype's mesh \texttt{ufe} reproduces its operators and its force histories to round-off, so statements about the prototype (and the integration probe, which still runs on it) remain valid.
-\tPlan{Sn} refers to the solver work packages of the plan (S1--S3 done; S4 template mesh and morphing, S5--S6 outputs and UQ adapter planned);
+\tPlan{Sn} refers to the solver work packages of the plan (S1--S6 done: solver, Newton and sensitivities, template mesh and morphing, phase-invariant outputs, UQ adapter; only the parked efficiency items S7 remain planned);
 \tPlan{on demand} marks upgrades kept in reserve until a measurement requires them; \tFut\ is neither planned in detail nor started; \tProv\ is a placeholder.
 \item \textbf{Numbers.} Every quantitative statement comes from a file of the repository and is quoted, not re-derived. Values from the literature that have not been checked against the source carry the marker
 \tbv\ (``to be verified'') and must not be used in tests; the DFG benchmark values (\cref{sec:dfg}) have been checked at the source.
@@ -243,11 +244,12 @@ probe, stress & as unsteady & as unsteady & & $7\!\times\!10^{-4}$ (deliberately
 C_D=\frac{2F_D}{\Ubar^2 D},\qquad C_L=\frac{2F_L}{\Ubar^2 D}.
 \end{equation}
 \item \textbf{Pressure drop} $\Delta p=p(\vx_a)-p(\vx_e)$ between the front and rear points of the cylinder, $\vx_a=(0.15,0.2)$, $\vx_e=(0.25,0.2)$. In \texttt{ufe} the mesh has vertices at these two points,
-so $\Delta p$ is a difference of vertex values; any other probe is evaluated through the inverse geometry map (\cref{sec:iso}).
-\item \textbf{Strouhal number.} $\St=fD/\Ubar$, where $f^{-1}$ is the mean spacing of the upward zero-crossings of the mean-removed lift $C_L(t)-\overline{C_L}$ (crossing times are located by linear interpolation).
+so $\Delta p$ is a difference of vertex values; any other probe is evaluated through the inverse geometry map (\cref{sec:iso}). For a morphed obstacle (S4) the two points are the front and rear apices of the ellipse, $\vx_{a,e}=\vx_c\mp r_x(\cos\alpha,\sin\alpha)$, which coincide with template vertices (\texttt{obstacle\_probes}; semi-axis $r_x$ and angle $\alpha$ in \cref{sec:ellipse}).
+\item \textbf{Strouhal number.} $\St=fD/\Ubar$, where $f^{-1}$ is the mean spacing of the upward zero-crossings of the lift with its \emph{period mean} removed, $C_L(t)-\overline{C_L}$; crossing times are located by linear interpolation and the mean is taken over complete cycles in a second pass (\cref{sec:periods}, S5). With $D=2R$ also for a morphed (elliptical) obstacle.
 \item \textbf{Recirculation length} $L_a=x_r-x_e$ (steady regime): the distance from the rear point $\vx_e$ of the cylinder to the first point $x_r$ on the line $y=y_c$ where the streamwise velocity $u$ changes sign; \texttt{ufe} samples the $\Pk2$ field
-on that line and, since S3, refines the first sign change to round-off on the $\Pk2$ function (Brent's method) instead of interpolating linearly between samples; $L_a$ is then the exact root of the discrete field, which its derivative \cref{eq:dLa} requires. The prototype and the probe, where it is called $L_r$, used the $\Pk1$ vertex field. This QoI is mesh-noisy (\cref{sec:bites}).
-\item \textbf{Fields:} $u,v,p$ and the vorticity $\omega_h$ (\cref{sec:operators}); for the unsteady regime, time-mean and RMS fields, instantaneous fields and a phase-locked cycle (\cref{sec:phase}).
+on that line and, since S3, refines the first sign change to round-off on the $\Pk2$ function (Brent's method) instead of interpolating linearly between samples; $L_a$ is then the exact root of the discrete field, which its derivative \cref{eq:dLa} requires. The prototype and the probe, where it is called $L_r$, used the $\Pk1$ vertex field. With the exact root the mesh noise of the prototype is gone in the steady study (\cref{sec:bites,tab:uqcv}). For a morphed obstacle the origin $x_e$ is the downstream intersection of the line $y=y_c$ with the obstacle, $x_e=x_c+\bigl(\cos^2\!\alpha/r_x^2+\sin^2\!\alpha/r_y^2\bigr)^{-1/2}$ (\texttt{wake\_origin\_x}), which equals the rear apex only for $\alpha=0$; for a circle it is $x_c+R$.
+\item \textbf{Unsteady scalars (S5).} Over the averaging window $t\ge t_{\mathrm{avg}}$, means and fluctuation RMS of $C_D,C_L,\Delta p$ over complete shedding periods, the period and its spread, peak values with parabolic refinement, the amplitude $\tfrac12(\max-\min)$, the half-period pressure drop of the DFG definition and a stationarity ratio (\cref{sec:periods}).
+\item \textbf{Fields:} $u,v,p$ and the vorticity $\omega_h$ (\cref{sec:operators}), all stored as vertex values on the template index set; for the unsteady regime, period-mean and RMS fields, complex phase-locked harmonics, a $K$-phase limit cycle and optionally the instantaneous state (\cref{sec:phase,sec:fieldnorm,sec:cyclefit}).
 \end{itemize}
 
 \subsection{The DFG benchmark: definitions, reference values and results}\label{sec:dfg}
@@ -432,6 +434,7 @@ and analogously $\Psi,\Psi_x,\Psi_y\in\R^{N_q\times n_v}$ for the $\Pk1$ basis, 
 \Kp&=\Psi_x^{\!\top}\Wq\,\Psi_x+\Psi_y^{\!\top}\Wq\,\Psi_y, & (\Kp)_{ij}&=\textstyle\int\nabla\psi_i\!\cdot\!\nabla\psi_j &&(\Pk1\text{ stiffness}),\\
 \Dm_x&=\Psi^{\!\top}\Wq\,\Phi_x,\quad\Dm_y=\Psi^{\!\top}\Wq\,\Phi_y, & (\Dm_x)_{ij}&=\textstyle\int\psi_i\,\partial_x\varphi_j &&(\text{divergence, }n_v\times n_d),\\
 \Gm_x&=\Phi^{\!\top}\Wq\,\Psi_x,\quad\Gm_y=\Phi^{\!\top}\Wq\,\Psi_y, & (\Gm_x)_{ij}&=\textstyle\int\varphi_i\,\partial_x\psi_j &&(\text{gradient, }n_d\times n_v),\\
+\Mm_1&=\Psi^{\!\top}\Wq\,\Psi, & (\Mm_1)_{ij}&=\textstyle\int\psi_i\psi_j &&(\Pk1\text{ consistent mass, symmetrised }\tfrac12(\Mm_1+\Mm_1^{\!\top})),\\
 \mathbf m_1&=\Psi^{\!\top}\Wq\,\mathbf 1, & (\mathbf m_1)_i&=\textstyle\int\psi_i &&(\text{lumped }\Pk1\text{ mass, diagonal}).
 \end{aligned}
 \end{equation}
@@ -452,7 +455,7 @@ gradient in the momentum step, whereas $\Gm$ implements the correction $\nabla\v
 \begin{equation}\label{eq:vort}
 \omega_h=\mathrm{diag}(\mathbf m_1)^{-1}\bigl(\Dm_x\bu_y-\Dm_y\bu_x\bigr)\quad\textit{(as implemented)},
 \end{equation}
-and $\mathbf m_1$ also serves as the quadrature weight vector of the $\Pk1$ fields in the UQ layer (the mass-weighted inner product, \cref{sec:uq}).
+and $\mathbf m_1$ is the row-sum lumping of the $\Pk1$ mass matrix $\Mm_1=\Psi^{\!\top}\Wq\,\Psi$, the \emph{consistent} mass that defines the field inner product of the UQ layer by default (\cref{sec:fieldnorm}); $\mathbf m_1$ remains available as the lumped option. (An earlier version of this document named $\mathbf m_1$ as the UQ weight; since S5 the default is the consistent $\Mm_1$.)
 
 \subsection{Boundary conditions in the discrete system}\label{sec:bc}
 Boundary parts are \emph{string tags} on the boundary edges (\texttt{inflow}, \texttt{outflow}, \texttt{wall}, \texttt{cylinder}), assigned when the mesh is built (both end points on a side of the channel, or both at distance $R$ from $\vx_c$, within $10^{-9}$); the tag \texttt{cylinder} also carries the exact circle used by \cref{eq:isomap}.
@@ -670,7 +673,7 @@ $L_a$ & $-117.86$ & $-117.89$ & $0.58932$ & $0.58944$ & $-0.0024773$ & $-0.00249
 
 \textbf{Forward versus adjoint.} The forward method \cref{eq:sens} costs one back-solve per \emph{parameter}; the adjoint method solves $\mathcal J_{FF}^{\!\top}\bm\lambda_q=\partial q/\partial\mathbf x_F$ once per \emph{output} $q$ and then gives $\dd q/\dd\theta$ for any number of parameters by inner products.
 With three parameters, a few scalar QoIs and whole fields as outputs, forward wins; the adjoint becomes the better choice with hundreds of parameters (e.g.\ a Karhunen--Lo\`eve inflow field) and few outputs. Only the hook exists: a transposed solve with the same factorisation (\cref{sec:linalg}).
-Geometry derivatives need the derivative of the operators with respect to mesh motion (after \tPlan{S4}); the chain rule to $\Re$ or to the unit cube of the UQ layer belongs to the adapter (\tPlan{S6}).
+Analytic geometry derivatives would need the derivative of the operators with respect to the mesh motion; they are not implemented (S4 morphs the mesh, so geometry parameters are differentiated by central finite differences of the whole forward map in the UQ layer, \cref{sec:uqgrad}). The derivatives with respect to $(\nu,\Ubar,\tau)$ computed here are returned by the adapter in physical units (\cref{sec:uqgrad}); the chain rule to the unit cube and to the standard-normal coordinates of calibration is done in the UQ library.
 For UQ the derivatives feed gradient-enhanced surrogates, derivative-based sensitivity measures and Laplace approximations in calibration.
 
 \subsection{Linear stability and the critical Reynolds number \tImp}\label{sec:stability}
@@ -837,14 +840,92 @@ vertices, edges, triangles and the connectivity (also the thinning of the initia
 (principal components, regression, Sobol maps) needs one common vector space: interpolating each field onto a fixed grid introduces interpolation noise and loses the weights of the finite-element inner product. The early integration probe avoided the problem by choosing mesh-independent parameters
 ($\Ubar,\nu,\tau$); S4 enables geometry parameters on fixed-length dof vectors.
 
-\subsection{Fixed-topology template and harmonic-extension morphing \tImp\ (S4)}
-\textbf{What.} Build one template mesh $\Th^0$ on the reference geometry $\Omega_0$ and, for each geometry sample $\theta_g$ (here $L,H,c_x,c_y,R$, elliptical semi-axis ratio $\gamma=r_x/r_y$ with $r_x=R\sqrt{\gamma},\,r_y=R/\sqrt{\gamma}$, and rotation $\alpha$), deform its vertices by $\vx=\vx_0+\vd(\vx_0)$, \emph{keeping connectivity, edge/dof numbering and \texttt{template\_id} invariant}. All field outputs then live as fixed-length vectors on the template index set in reference coordinates.
-\textbf{How.} The vertex displacement $\vd\in(V_h^1)^2$ is the \emph{stiffened harmonic extension} of the prescribed boundary displacement $\vd|_{\partial\Omega_0}=\bm\delta(\theta_g)$ (zero on the outer rectangle when $L,H$ are unchanged, or optional tangential wall sliding), solved with our own $\Pk1$ finite elements on $\Omega_0$:
+\subsection{Fixed-topology template and case specification \tImp\ (S4)}\label{sec:morph}
+\textbf{What.} One template mesh $\Th^0$ is built on the reference geometry $\Omega_0$ (the DFG values $L=2.2$, $H=0.41$, $\vx_c=(0.2,0.2)$, $R=0.05$, circular obstacle) and, for every geometry sample, its \emph{vertices} are moved, $\vx=\vx_0+\vd(\vx_0)$, while the cell array, the boundary facets and their tags, the global edge numbering and the \texttt{template\_id} stay identical.
+Every field of every sample is then a vector of the same length with the same meaning of each entry (the entry belongs to the same vertex or edge of the template), which is exactly what the UQ layer needs (\cref{sec:topology,sec:fieldnorm}). The geometry parameters are $\theta_g=(L,H,c_x,c_y,R,\varrho,\alpha)$: channel length and height, obstacle centre, area-equivalent radius $R$,
+semi-axis ratio $\varrho=r_x/r_y$ (\texttt{aspect}) and counter-clockwise rotation $\alpha$ (\texttt{angle}); the defaults are $(2.2,0.41,0.2,0.2,0.05,1,0)$. A sample equal to the defaults returns the template itself, bit-identical, so the \texttt{mesh\_id} digests of the circular meshes of S1--S3 are unchanged (checked in the verification of S4, \texttt{PLAN.md} A.15).
+
+\textbf{Case specification and tag registry.} A case family declares itself with an immutable \texttt{CaseSpec}: a registry of boundary tags (\texttt{TagSpec}: name, kind in \{inflow, outflow, wall, obstacle, symmetry, custom\}, whether the tag is curved, an optional sliding axis, a description), the parameters (\texttt{ParamSpec}: physics or geometry, default, bounds, and whether exact S3 sensitivities exist),
+the default geometry and the available mesh levels. For \texttt{cylinder\_channel} the tags are \texttt{inflow}, \texttt{outflow}, \texttt{wall} and \texttt{cylinder} (curved, kind obstacle), the physics parameters are $\nu,\Ubar,\tau$ and the start-up ramp, and the geometry parameters are the seven above; exact sensitivities are declared for $\nu,\Ubar,\tau$ only, which is the set the adapter differentiates analytically (\cref{sec:uqgrad}).
+The spec is a contract with checks: unknown or non-finite geometry keys are rejected; a mesh is accepted only if its tag set equals the registry (missing and unregistered tags are named in the error) and every curved tag carries an exact curve descriptor; the registry also decides which tags receive the obstacle map and which the outer map in the morph below (all non-obstacle tags are \emph{outer} tags). Violations are \texttt{MeshError}, reported as \texttt{MESH\_FAIL}. A new family registers by providing \texttt{CASE\_SPEC} and \texttt{setup(cfg)}.
+
+\subsection{The elliptical obstacle: parametrisation and chord-midpoint projection \tImp\ (S4)}\label{sec:ellipse}
+\textbf{Parametrisation.} The obstacle boundary is $\Gcyl=\{\vx(\eta):\eta\in[0,2\pi)\}$ with
+\begin{equation}\label{eq:ellipse}
+\vx(\eta)=\vx_c+\mathsf R(\alpha)\begin{pmatrix}r_x\cos\eta\\ r_y\sin\eta\end{pmatrix},\qquad \mathsf R(\alpha)=\begin{pmatrix}\cos\alpha&-\sin\alpha\\ \sin\alpha&\cos\alpha\end{pmatrix},\qquad r_x=R\sqrt{\varrho},\quad r_y=R/\sqrt{\varrho}\quad\textit{(as implemented)}.
+\end{equation}
+So $r_xr_y=R^2$: the \emph{area} $\pi R^2$ does not depend on $(\varrho,\alpha)$, and the reference length of the Reynolds number is $D=2R$ for every sample (not the frontal height). The ellipse reduces to the circle for $\varrho=1$ (the code uses the \texttt{Circle} descriptor when $\varrho=1$ and $\alpha=0$ exactly, \texttt{Ellipse} otherwise).
+The half-extents of the rotated ellipse along the axes, i.e.\ the suprema of $x-c_x$ and $y-c_y$ over the curve, are $e_x=\sqrt{r_x^2\cos^2\alpha+r_y^2\sin^2\alpha}$ and $e_y=\sqrt{r_x^2\sin^2\alpha+r_y^2\cos^2\alpha}$; they enter the clearance guard (\cref{sec:guards}).
+
+\textbf{Which map moves the template boundary.} A template vertex on $\Gcyl$ lies on the circle of radius $R_0=0.05$, $\vx_0=\vx_{c,0}+R_0(\cos\eta,\sin\eta)$. It is sent to the point of \cref{eq:ellipse} with the \emph{same parameter} $\eta$: with $\bm u=(\vx_0-\vx_{c,0})/R_0$,
+$\vx=\vx_c+\mathsf R(\alpha)(r_xu_1,\,r_yu_2)$, and the prescribed displacement is $\bm\delta=\vx-\vx_0$. Boundary vertices therefore lie exactly on the new curve and keep their order.
+
+\textbf{Projection of the curved-edge nodes.} The isoparametric $\Pk2$ geometry of \cref{sec:iso} needs, for each boundary edge on $\Gcyl$, an edge node on the curve. For a circle it is the radial projection of the chord midpoint. For the ellipse the projection is done in the unrotated frame; with $\bm t=\mathsf R(-\alpha)(\bm m-\vx_c)$ the coordinates of the chord midpoint $\bm m$,
+\begin{equation}\label{eq:ellproj}
+\eta_m=\operatorname{atan2}\!\bigl(t_2/r_y,\;t_1/r_x\bigr),\qquad \bm X_e=\vx(\eta_m)\quad\textit{(as implemented)}.
+\end{equation}
+\emph{Why this closed form is exact.} If the two ends of the edge have parameters $\eta_1,\eta_2$ with $|\eta_2-\eta_1|<\pi$, and $\bar\eta=\tfrac12(\eta_1+\eta_2)$, $\delta=\tfrac12(\eta_2-\eta_1)$, the chord midpoint satisfies, in the unrotated frame,
+$\tfrac12\bigl(\vx(\eta_1)+\vx(\eta_2)\bigr)-\vx_c=\cos\delta\;\mathsf R(\alpha)\,(r_x\cos\bar\eta,\;r_y\sin\bar\eta)^{\!\top}$, a positive multiple of the curve point of parameter $\bar\eta$; hence \cref{eq:ellproj} returns $\eta_m=\bar\eta$, the \emph{parametric} arc midpoint, with no iteration. For $r_x=r_y$ it is the radial projection.
+It is the midpoint in the parameter $\eta$, not in arc length, which does not matter for the geometry map (any curve point between the two ends defines a valid parabola). Verified (\texttt{checks/code\_consistency.py}, part 4): the projected chord midpoints of a rotated ellipse agree with the parametric midpoints to $5.6\times10^{-17}$; the area of the isoparametric elliptical annulus converges with an observed rate above $3.8$ (S4 tests), i.e.\ the geometry representation is not the leading error.
+
+\textbf{Distance to the ellipse} (verification only; the flow solver does not use it). Reflect the point into the first quadrant of the ellipse frame, $(u,v)=(|t_1|,|t_2|)$; the foot point $(r_x\cos\eta,r_y\sin\eta)$ satisfies
+$f(\eta)=-r_xu\sin\eta+r_yv\cos\eta+(r_x^2-r_y^2)\sin\eta\cos\eta=0$ on $[0,\pi/2]$, solved by Newton's method safeguarded by bisection on a shrinking bracket.
+
+\subsection{Stiffened harmonic-extension morphing \tImp\ (S4)}\label{sec:harmonic}
+\textbf{Boundary data.} On the outer tags (inflow, outflow, walls) the prescribed displacement is the affine stretch of the channel, $\bm\delta(\vx_0)=(\epsilon_x x_0,\,\epsilon_y y_0)$ with $\epsilon_x=L/L_0-1$, $\epsilon_y=H/H_0-1$, which vanishes when $L,H$ are unchanged. On the obstacle it is $\bm\delta=\vx-\vx_0$ of the previous subsection.
+With the optional \texttt{wall\_slide} (off by default) only the component normal to each straight tag is prescribed (the $x$ component on inflow and outflow, the $y$ component on the walls), the tangential component is left free (natural condition), and the corner vertices, which belong to two tags, are pinned in both components.
+
+\textbf{Problem.} The vertex displacement $\vd\in(V_h^1)^2$ solves a variable-coefficient Laplace problem on the \emph{reference} domain, component by component,
 \begin{equation}\label{eq:morph}
 -\nabla_0\!\cdot\bigl(\kappa(\vx_0)\nabla_0\vd\bigr)=\bm0\ \text{in }\Omega_0,\qquad \vd=\bm\delta(\theta_g)\ \text{on }\partial\Omega_0,
 \end{equation}
-with obstacle-facet distance stiffening $\kappa(\vx_0)=1+\bigl(\ell_0/\max(d_{\mathrm{obs}}(\vx_0),\,d_{\min})\bigr)^p$ ($p=1$, $\ell_0=R_0=0.05$, $d_{\min}=\tfrac12\bar h_{\mathrm{cyl}}\approx2\times10^{-3}$ on level 0). Unlike pure inverse-cell-area stiffening ($\kappa\propto|T|^{-1}$, which dumps vertical compression into the single coarse wall row and folds at $c_y=0.12$), the $1/d_{\mathrm{obs}}$ decay keeps the curved boundary-layer ring nearly rigid while distributing far-field compression across the wall gap. Because $K_\kappa$ depends only on $\Th^0$, its SuperLU factorisation is computed once per worker ($\approx17$~ms on level 0) and each geometry sample costs two back-solves ($\approx0.3$~ms). Along the obstacle, isoparametric $\Pk2$ edge midpoints are re-projected in closed form onto the updated \texttt{Circle} or \texttt{Ellipse} ($\varphi_m=\operatorname{atan2}(\tilde y_m/r_y,\tilde x_m/r_x)$ maps chord midpoints to exact parametric arc midpoints).
-\textbf{Admissibility and guards.} Pre-morph clearance checks the exact rotated ellipse half-extents $e_x=\sqrt{r_x^2\cos^2\alpha+r_y^2\sin^2\alpha}$ and $e_y=\sqrt{r_x^2\sin^2\alpha+r_y^2\cos^2\alpha}$ inside $(0,L)\times(0,H)$; post-morph guards require positive triangle areas, minimum interior angle $\theta_{\min}\ge10^\circ$ (level-0 template $36.2^\circ$; $\ge15^\circ$ across $R\in[0.025,0.10]$ and $c_y\in[0.10,0.31]$), and positive isoparametric Jacobian ratio $\det J/\det J_0\ge0.05$ checked at degree-5 quadrature points and all six $\Pk2$ nodes of curved cells. Violations raise \texttt{MeshError} and record \texttt{Status.MESH\_FAIL}. Each geometry sample re-assembles and re-factorises the flow operators; the UQ layer uses the template-mesh mass matrix $M_1$ as the common reference inner product (\cref{sec:uq}).
+that is, $\vd$ minimises $\tfrac12\int_{\Omega_0}\kappa\,|\nabla_0\vd|^2$ among displacements with the given boundary values.
+
+\textbf{Discretisation (as implemented).} $\Pk1$ elements on the straight-sided template (geometry order 1), quadrature of degree 2, stiffness
+\begin{equation}\label{eq:Kkappa}
+(K_\kappa)_{ij}=\sum_{T,q}\Wq_{(T,q)}\,\kappa(\vx_{T,q})\,\nabla\psi_i(\vx_{T,q})\!\cdot\!\nabla\psi_j(\vx_{T,q}),
+\end{equation}
+so $\kappa$ is sampled at the quadrature points, not interpolated. With $B$ the set of all vertices on any boundary facet (every tag, the obstacle included) and $F$ the interior vertices, each component solves $K_{\kappa,FF}\,\vd_F=-K_{\kappa,FB}\,\vd_B$.
+The matrix depends only on the template, so $K_{\kappa,FF}$ is assembled and factorised once per template (SuperLU, $17.3$~ms at level 0, cached per worker process) and each geometry sample costs back-solves only ($0.32$~ms, S4 spec probe). The map $\bm\delta\mapsto\vd$ is linear.
+
+\textbf{The stiffness $\kappa$.} With $d_{\mathrm{obs}}(\vx_0)$ the exact distance from $\vx_0$ to the straight template facets of the obstacle tag (the template chords, not the curved boundary),
+\begin{equation}\label{eq:kappa}
+\kappa(\vx_0)=1+\Bigl(\frac{\ell_0}{\max(d_{\mathrm{obs}}(\vx_0),\,d_{\min})}\Bigr)^{p},\qquad p=1,\quad \ell_0=0.05,\quad d_{\min}=0.00204\ \ (\text{level 0}),
+\end{equation}
+where by default $\ell_0$ is half the larger side of the bounding box of the obstacle vertices and $d_{\min}$ half the mean obstacle-facet length. ($p=0$ gives $\kappa\equiv1$, the uniform Laplace problem.) Hence $\kappa\approx1+\ell_0/d_{\min}\approx25$ on the obstacle, $\kappa=2$ at $d_{\mathrm{obs}}=\ell_0$, and $\kappa\to1$ far away.
+\emph{Why it works.} The energy penalises gradients of $\vd$ where $\kappa$ is large, so the thin ring of small curved boundary-layer cells around the obstacle moves almost as a rigid body, and the strain needed to accommodate a change of obstacle size or position, or of the wall gap, is carried by the large far-field cells.
+Alternatives measured in the S4 probe (level 0, \texttt{docs/specs/S4\_SPEC.md}, \S2): uniform $\kappa$ folds cells at $R=0.10$ ($+100\%$) and at $c_y=0.12$; a stiffening proportional to the inverse cell area ($\kappa\propto|T|^{-1}$) survives $R=0.10$ (minimum angle $18.7^\circ$) but concentrates the vertical compression in the single coarse cell row at the wall and folds at $c_y=0.12$; \cref{eq:kappa} survives all tested extremes
+($R=0.025$: $18.1^\circ$; $R=0.100$: $16.6^\circ$; $c_y=0.10$: $15.2^\circ$; $c_y=0.31$: $17.5^\circ$).
+\textbf{Exact properties}, independent of the mesh: constants are in the kernel of $K_\kappa$, so a rigid translation of the whole boundary gives the same translation everywhere, for any $\kappa$; with $\kappa$ uniform, boundary data affine in $\vx_0$ are reproduced exactly (they lie in $V_h^1$). Both are checked in \texttt{checks/code\_consistency.py} (part 4: $1.6\times10^{-16}$ and $8.3\times10^{-17}$).
+
+\textbf{Why connectivity is preserved, and what is not guaranteed.} The morph acts on the \emph{coordinates} of the vertices only: \texttt{cells}, \texttt{facets}, \texttt{facet\_tags}, the edge numbering induced by them and \texttt{template\_id} are those of the template, so vertex, edge and dof numbering and all sparsity patterns are invariant by construction (part 4: same connectivity, same \texttt{template\_id}).
+What is \emph{not} guaranteed is that the moved triangles remain positively oriented and well shaped. For a convex domain and a continuous harmonic map ($\kappa\equiv1$) with homeomorphic boundary data, the Rad\'o--Kneser--Choquet theorem~\cite{duren}\tbv\ would give a one-to-one map, but $\Omega_0$ has a hole and $\kappa$ is variable, so no such guarantee applies: validity is \emph{checked} (\cref{sec:guards}), not assumed.
+The flow operators are re-assembled and re-factorised for every sample on the morphed mesh; only the \emph{indexing} is shared.
+
+\subsection{Admissibility and mesh-quality guards \tImp\ (S4)}\label{sec:guards}
+Every violation raises \texttt{MeshError}, which the runner and the adapter report as \texttt{Status.MESH\_FAIL} (failure as data, never NaN with \texttt{OK}).
+\begin{enumerate}[nosep]
+\item \textbf{Pre-morph clearance} (closed form, before any solve): $L,H,R,\varrho>0$ and $0<c_x-e_x$, $c_x+e_x<L$, $0<c_y-e_y$, $c_y+e_y<H$, with $e_x,e_y$ the half-extents of the rotated ellipse (\cref{sec:ellipse}). This only guarantees that the obstacle lies inside the channel; a very thin gap is caught by the post-morph guards.
+\item \textbf{Orientation:} every straight-sided triangle of the morphed vertex set has positive signed area (no inverted or degenerate cell).
+\item \textbf{Curved cells:} for every cell with a boundary edge on the obstacle, the $\Pk2$ geometry map of \cref{sec:iso}, built with the projected edge nodes of the new curve, must have $\det J/(2|T|)>0$ at all evaluation points, namely the seven points of the degree-5 rule and the six $\Pk2$ nodes (a folded curved edge fails here even if the straight-sided triangle is valid).
+\item \textbf{Minimum angle:} the smallest interior angle over the straight-sided triangles is at least $10^\circ$ (\texttt{min\_angle}; level-0 template $36.2^\circ$; the S4 probe gave at least $15^\circ$ for $R\in[0.025,0.10]$ and $c_y\in[0.10,0.31]$).
+\item \textbf{Determinant ratio:} the smallest ratio of local volume to template volume is at least $0.05$ (\texttt{min\_det\_ratio}): $|T|/|T^0|$ on straight cells and $\det J/\det J^0$ at the same evaluation points on curved cells ($J^0$ the template's own curved map).
+\end{enumerate}
+The thresholds are fields of the mesh configuration, hence of the run identity. In the wide-box stress test of the S4 study ($c_y\in[0.04,0.37]$, $R\in[0.045,0.085]$, 16 Sobol samples) $9$ samples ran and $7$ were recorded as \texttt{MESH\_FAIL}, with no unhandled exception and no NaN (\texttt{docs/verification/S4\_STUDY.md}).
+
+\subsection{Accuracy of morphing and the shift of the critical Reynolds number \tImp\ (S4)}\label{sec:hopfshift}
+\textbf{Morphed versus fresh meshes.} For $R\in[0.038,0.065]$ a freshly generated DistMesh changes its vertex count from $1{,}497$ to $1{,}618$, whereas the morphed template keeps $n_v=1{,}568$; the steady $C_D$ of the two agrees to $\le0.018\%$ and $L_a$ to $\le0.075\%$ (\texttt{S4\_STUDY.md}), so morphing costs no accuracy visible at the level of these QoIs.
+
+\textbf{Critical Reynolds number versus obstacle aspect ratio.} The linear stability analysis of \cref{sec:stability} runs unchanged on morphed meshes. At level 0 with the DFG data ($\Ubar=0.2$, $D=2R=0.1$ held fixed, $\Re=\Ubar D/\nu$, $\alpha=0$):
+\begin{center}\small
+\begin{tabular}{@{}lccc@{}}\toprule
+$\varrho=r_x/r_y$ & $0.80$ & $1.00$ & $1.30$\\\midrule
+$\Rec$ & $39.99$ & $48.68$ & $64.92$\\
+$\St_c$ & $0.2551$ & $0.2669$ & $0.2897$\\\bottomrule
+\end{tabular}
+\end{center}
+(\texttt{S4\_STUDY.md}; the middle column is the circle of \cref{tab:recrit}). Onset comes later for a body elongated in the flow direction ($\varrho>1$, hence thinner across the stream since $r_y=R/\sqrt\varrho$) and earlier for a taller one. The reference length is $2R$ in all three cases, not the frontal height $2e_y$, so part of the shift is a change of reference length; the study did not separate the two effects (a remark on the definitions, not a measurement).
+For UQ the regime boundary is thus a function of the geometry parameters: a parameter box in $(\Ubar,\nu,\varrho,\dots)$ that straddles $\Rec(\theta_g)$ contains both regimes (\cref{sec:bites}). While running this study an edge case of the critical-point solver was fixed (the one-pair eigen-solve residual check when the shift lands directly on $\lambda_1$; \texttt{PLAN.md}, A.14).
 
 % =====================================================================================================
 \section{Computational aspects \tImp}\label{sec:comp}
@@ -885,10 +966,10 @@ CFL (explicit convection) & AB2 stability region \cref{eq:cfl} & $\Dt=10^{-3}$ b
 Splitting error & Non-rotational IPCS imposes $\partial_n\varphi=0$ where $\partial_np\ne0$ (\cref{sec:splitting}) & Pressure first order in $\Dt$ (Taylor--Green: $1.01$; velocity $2.00$); $C_{L,\max}$ changes $<10^{-4}$ when $\Dt$ is divided by 4 & Rotational form \cref{eq:rot} \tPlan{on demand}\\
 Polygonal geometry & Physical data on straight chords: $O(h^2)$ in $L^2$, $O(h^{3/2})$ in $H^1$ for $\Pk2$ \cref{eq:georates} & Annulus orders $2.05/1.59$; DFG 2D-1 level 0 $C_D$ $5.5743$ (curved: $5.5781$, ref.\ $5.5795$); lift changes $\le0.002$ & Isoparametric $\Pk2$ cells \tImp\\
 Wake resolution at level 0 & Spatial discretisation error of the shear layers and near wake & $C_{L,\max}$ $1.030\to1.005\to0.990$ on levels 0--2; 2D-1 $C_L$ $2\%$ low at level 0 (not geometry, not $\Dt$) & Level 1 for lift-type outputs, or level as fidelity axis (open decision)\\
-Topology change with geometry & Delaunay graph of a force equilibrium is discontinuous in the parameters (\cref{sec:topology}) & Fresh DistMesh changes $n_v$ from $1{,}498$ to $1{,}643$ for $R\in[0.04,0.06]$; morphed template keeps $n_v=1{,}568$ and matches $C_D$ to $\le0.02\%$ & Template + stiffened harmonic morphing + curved \texttt{Ellipse} + quality guards \tImp\ (S4)\\
-Phase dependence of instantaneous fields & Limit cycle: the phase of the solution at fixed $t$ is a free coordinate of the attractor (\cref{sec:phase}) & Surrogate skill $Q^2\approx0$ for instantaneous fields at $t=10$ versus $\ge0.99$ for phase-invariant fields (\cref{fig:phase}) & Phase-invariant outputs by design \tPlan{S5}\\
+Topology change with geometry & Delaunay graph of a force equilibrium is discontinuous in the parameters (\cref{sec:topology}) & Fresh DistMesh changes $n_v$ from $1{,}497$ to $1{,}618$ for $R\in[0.038,0.065]$; morphed template keeps $n_v=1{,}568$ and matches $C_D$ to $\le0.018\%$ ($L_a$ $\le0.075\%$, \cref{sec:hopfshift}) & Template + stiffened harmonic morphing + curved \texttt{Ellipse} + quality guards \tImp\ (S4, \cref{sec:morph,sec:guards}); $\Rec$ shifts with the aspect ratio ($39.99$--$64.92$ for $\varrho=0.8$--$1.3$)\\
+Phase dependence of instantaneous fields & Limit cycle: the phase of the solution at fixed $t$ is a free coordinate of the attractor (\cref{sec:phase}) & Surrogate skill $Q^2\approx0$ for instantaneous fields at $t=10$ versus $\ge0.99$ for phase-invariant fields (\cref{fig:phase}) & Phase-invariant outputs by design \tImp\ (S5, \cref{sec:s5})\\
 Bifurcation non-smoothness & Hopf: amplitude $\propto\sqrt{\Re-\Rec}$ \cref{eq:landau}; $\St$ and amplitude non-analytic at onset & $\Rec=48.7$--$48.9$ here (eigenvalues of $\mathcal J$; IPCS growth rate agrees), not the unconfined $47$; probe kept away (steady $\Re\le40$, unsteady $\Re\ge68$); Newton also converges to the unstable branch above $\Rec$ & $\lambda_1$, $\Rec$ as smooth QoIs, regime classifier, \texttt{stable = False} \tImp; nonlinear transition \tFut\\
-Mesh-noisy QoIs & Point-wise QoI evaluated on a piecewise-linear field: interpolation error depends on the mesh, deterministic in the parameters, not white noise & Recirculation length: $Q^2=0.998$ but 90\% interval coverage $0.72$ (0.66 with learned noise); DFG $\Delta p$ moves $\pm0.3\%$ with local mesh details at levels 0--1 & Smoother QoI (weak form / integral-based) or calibrated error model \tPlan{S5}\\
+Mesh-noisy QoIs & Point-wise QoI evaluated on a piecewise-linear field: interpolation error depends on the mesh, deterministic in the parameters, not white noise & Recirculation length (probe, $\Pk1$ interpolation): $Q^2=0.998$ but 90\% interval coverage $0.72$ (0.66 with learned noise); DFG $\Delta p$ moves $\pm0.3\%$ with local mesh details at levels 0--1 & Exact root of the $\Pk2$ field (S3, \cref{sec:qoi}): steady study $Q^2=0.999987$, coverage $1.000$ (\cref{tab:uqcv}) \tImp\ (the $\pm0.3\%$ of $\Delta p$ was not re-examined)
 Memory-bound parallelism & Low arithmetic intensity of sparse back-substitution; factor memory $\propto n^{1.3}$ & Throughput plateaus at about 7 workers on 14 cores; $\approx1.1$ GB per worker budget & Parked efficiency items (lumped mass, OIFS, batching) \tPlan{S7}\\\bottomrule
 \end{tabularx}
 \caption{Issue $\to$ mathematical origin $\to$ observed symptom $\to$ status.}
@@ -898,7 +979,7 @@ Memory-bound parallelism & Low arithmetic intensity of sparse back-substitution;
 \subsection{The phase problem of the limit cycle}\label{sec:phase}
 After the Hopf bifurcation the long-time solution is a periodic orbit $\vu(\vx,t)=\vu_\star(\vx,\,ft+\theta_0)$: the cycle $\vu_\star$ and the frequency $f$ are determined by the parameters, whereas the phase offset $\theta_0$ depends on the initial transient, and a small change of $\St$ moves the vortices at a fixed time by an
 arbitrary amount ($\delta\theta=\delta f\cdot T_{\text{run}}$). A surrogate learning \emph{instantaneous} fields at a fixed time sees an oscillating, effectively unpredictable pattern: on the probe's 64 unsteady runs it has no skill ($Q^2=0.014$ for velocity, $-0.037$ for vorticity at $t=10$) and needs 24--34 principal modes where phase-invariant fields need 5--7;
-time-mean and RMS fields and phase-locked cycles are learned with $Q^2\ge0.99$ (\cref{fig:phase}, from \texttt{docs/INTEGRATION\_PROBE.md}). The phase convention adopted for the cycle is: phase 0 at the upward zero-crossing of the mean-removed lift; snapshots are mapped to the local phase between crossings and fitted with $4$ harmonics at $K=16$ phases per period (\cref{fig:cycle}).
+time-mean and RMS fields and phase-locked cycles are learned with $Q^2\ge0.99$ (\cref{fig:phase}, from \texttt{docs/INTEGRATION\_PROBE.md}, prototype). The phase convention adopted for the cycle, now implemented in \texttt{ufe} (S5): phase 0 at the upward zero-crossing of the lift with its \emph{period} mean removed (two passes, so that the anchor is free of the fractional-period bias of a window mean, \cref{sec:periods}); snapshots are mapped to the local phase \cref{eq:localphase} between consecutive crossings and fitted by least squares with $N_h=4$ complex harmonics, evaluated at $K=16$ phases per period (defaults; \cref{sec:cyclefit}, \cref{fig:cycle}); a streaming mean and RMS are kept when no cycle is requested (\cref{sec:welford}). The figures of this subsection come from the probe and the prototype; the solver-side outputs are checked on synthetic periodic data in \cref{sec:s5}.
 \begin{figure}[!htb]\centering
 \includegraphics[width=0.8\textwidth]{p4_phase_pathology.png}
 \caption{The phase pathology on real solver data: POD spectra of phase-invariant and instantaneous fields, surrogate skill ($Q^2$, 5-fold) by representation, and instantaneous vorticity at $t=10$ for three parameter points.}
@@ -906,7 +987,7 @@ time-mean and RMS fields and phase-locked cycles are learned with $Q^2\ge0.99$ (
 \end{figure}
 \begin{figure}[!htb]\centering
 \includegraphics[width=0.7\textwidth]{p6b_cycle_phases.png}
-\caption{Solver (left) versus surrogate of the limit cycle (right) at a held-out parameter point, four phases of the cycle; period error $-0.0017\%$, field error $0.8\%$ (velocity) and $3.3\%$ (vorticity) in the weighted norm.}
+\caption{Solver (left) versus surrogate of the limit cycle (right) at a held-out parameter point, four phases of the cycle (probe on the prototype); period error $-0.0017\%$, field error $0.8\%$ (velocity) and $3.3\%$ (vorticity) in the weighted norm.}
 \label{fig:cycle}
 \end{figure}
 
@@ -916,18 +997,141 @@ A parameter box that straddles $\Rec$ produces a non-smooth input--output map: b
 Since S3 the transition is located without time marching ($\lambda_1(\theta)$ and $\Rec(\theta)$ are smooth, the sign of $\operatorname{Re}\lambda_1$ labels each sample, \cref{sec:stability}); the saturated nonlinear state (amplitude, limit-cycle $\St$) remains non-smooth at $\Rec$.
 
 % =====================================================================================================
+\section{Phase-invariant outputs and field norms \tImp\ (S5)}\label{sec:s5}
+\know{A surrogate can only learn outputs that are smooth functions of the parameters. For the limit cycle that means statistics over complete shedding periods and fields expressed as functions of the \emph{phase of the lift}, not of the clock time (\cref{sec:phase}). Fields are compared with the mass-weighted inner product $\ip{\mathbf a}{\mathbf b}_W=\mathbf a^{\!\top}\Mm_1\mathbf b$, which approximates the $L^2$ inner product and does not depend on how many vertices the mesh has. This section defines these objects exactly as the code computes them.}
+
+\subsection{The field inner product: consistent $\Pk1$ mass matrix}\label{sec:fieldnorm}
+A field of $n_c$ components stored as vertex values is a matrix $\mathbf a\in\R^{\nv\times n_c}$ (velocity $n_c=2$, pressure and vorticity $n_c=1$). Its norm is the $L^2$ norm of the $\Pk1$ interpolant,
+\begin{equation}\label{eq:wnorm}
+\ip{\mathbf a}{\mathbf b}_W=\sum_{c=1}^{n_c}\mathbf a_c^{\!\top}\Mm_1\mathbf b_c=\int_\Omega\vf_a\!\cdot\!\vf_b\,\dd\vx,\qquad \norm{\mathbf a}_W^2=\ip{\mathbf a}{\mathbf a}_W,\qquad \Mm_1=\tfrac12(\mathsf M_1^{\rm raw}+\mathsf M_1^{\rm raw\,\top}),\ \ \mathsf M_1^{\rm raw}=\Psi^{\!\top}\Wq\,\Psi\quad\textit{(as implemented)},
+\end{equation}
+with the same quadrature (degree 5, isoparametric weights) as the other operators (\cref{eq:operators}); $\Mm_1$ is the pressure mass matrix $\Mm_p$ of \cref{eq:betah}. It is symmetric positive definite (level 0: smallest eigenvalue $1.7\times10^{-3}$ of the largest diagonal entry), its row sums are the lumped weights $\mathbf m_1$ ($1.3\times10^{-18}$, since $\sum_j\psi_j=1$), and $\mathbf 1^{\!\top}\Mm_1\mathbf 1=|\Omega_h|=0.8941460191$ against $0.8941460184$ for the exact domain
+($7\times10^{-10}$, the isoparametric area error of \cref{sec:geomerr}); $\mathbf 1^{\!\top}\Mm_1\mathbf x=\int_\Omega x$ to $3\times10^{-11}$ (\texttt{checks/code\_consistency.py}, part 5). The lumped weights $\mathbf m_1$ give a diagonal approximation of the same integral; on the smooth field $\sin\pi x$ the two norms differ by $0.1\%$ ($0.645431$ against $0.646064$), and the consistent one is the default of the adapter.
+For the $\Pk2$ velocity (option \texttt{vel\_p2}) the consistent mass is $\Mm$ of \cref{eq:operators}; a diagonal version must not be the row-sum lumping, because the row sum of a $\Pk2$ vertex function vanishes ($\int\varphi_{\text{vertex}}=\int(2L-1)L=0$ on a triangle), so the code uses HRZ lumping (the diagonal of the element mass scaled to preserve the cell area), which has positive weights.
+
+\textbf{Template, not sample, geometry.} Across geometry samples the vector $\mathbf a$ always indexes the \emph{template} vertices (\cref{sec:morph}), and the weights are those of the template mesh (reference configuration) for every sample. The norm \cref{eq:wnorm} is therefore the $L^2$ norm of the field pulled back to $\Omega_0$, one fixed inner product on one fixed vector space, which is what linear algebra over the sample set requires; it is not the $L^2(\Omega(\theta_g))$ norm of the deformed domain, from which it differs by the Jacobian of the morph.
+It is a consistent choice for all samples, not a physical energy.
+
+\subsection{Phase-invariant scalar QoIs: period detection and complete-period statistics}\label{sec:periods}
+Let $C_L(t_n)$ be the lift history on the averaging window $t\ge t_{\mathrm{avg}}$ (the output option \texttt{t\_avg}; the adapter takes $0.6\,T$ by default).
+
+\textbf{Upward zero-crossings.} For a sequence $c_n=C_L(t_n)-m$, each pair with $c_n<0\le c_{n+1}$ yields the crossing time by linear interpolation, $t^\star=t_n-c_n(t_{n+1}-t_n)/(c_{n+1}-c_n)$. The level $m$ matters: it must be the mean of the periodic signal. The \textbf{two-pass} procedure of \texttt{lift\_crossings} is
+(i) $m_1=$ mean of $C_L$ over the whole window, giving crossings $t^{(1)}_0<\dots<t^{(1)}_M$; (ii) if $M\ge1$, $m_2=\frac{1}{t^{(1)}_M-t^{(1)}_0}\int_{t^{(1)}_0}^{t^{(1)}_M}C_L\,\dd t$ by the trapezoidal rule over these complete cycles (end points interpolated), and the crossings are recomputed with $m_2$, giving $t_0<\dots<t_M$.
+\emph{Why:} the mean over a window that holds $N$ periods, $N$ not an integer, is wrong by up to $A/(\pi N)$ for a harmonic of amplitude $A$ (the integral of $\sin$ over a fractional cycle is at most $2/\omega$); that bias moves the zero level and hence every crossing by an amount that varies like a sawtooth when $T-t_{\mathrm{avg}}$ crosses a multiple of the period, so the phase anchor and everything referred to it would jump along parameter sweeps.
+Synthetic check (\texttt{checks/code\_consistency.py}, part 5; not solver data): a lift $0.11+0.8\sin(2\pi\cdot0.37t+0.9)$ on a window of $2.849$ periods has a raw window mean off by $2.0\times10^{-2}$; the crossing times are off by $1.1\times10^{-2}$ after one pass and $6.9\times10^{-10}$ after two.
+
+\textbf{Period and Strouhal number.} With at least three crossings ($M\ge2$ complete periods): $\text{period}=\operatorname{mean}_k(t_{k+1}-t_k)=(t_M-t_0)/M$, \texttt{period\_std} its standard deviation, \texttt{n\_periods} $=M$, $\St=D/(\Ubar\cdot\text{period})$; with fewer crossings these are NaN. The function \texttt{strouhal} uses the same crossings.
+
+\textbf{Complete-period statistics.} For a signal $y\in\{C_D,C_L,\Delta p\}$ and $[t_0,t_M]$ the first and last crossing,
+\begin{equation}\label{eq:periodstats}
+\bar y=\frac{1}{t_M-t_0}\int_{t_0}^{t_M}y\,\dd t,\qquad y_{\rm rms}=\Bigl(\frac{1}{t_M-t_0}\int_{t_0}^{t_M}(y-\bar y)^2\dd t\Bigr)^{1/2},
+\end{equation}
+both by the trapezoidal rule with interpolated end points (\texttt{<k>\_mean}, \texttt{<k>\_rms}, a fluctuation RMS about the period mean). If fewer than three crossings exist the window $[t_{\mathrm{avg}},T]$ is used instead. The extrema \texttt{max}, \texttt{min} within $[t_0,t_M]$ are refined by the parabola through the three samples around each local peak, $\varepsilon=\tfrac12(a-c)/(a-2b+c)$ and value $b-\tfrac14(a-c)\varepsilon$ (samples $a,b,c$ around the maximum $b$), and the amplitude is $\tfrac12(\max-\min)$.
+The half-period pressure drop \texttt{dp\_half} is $\Delta p(t^\ast+1/(2f))$ with $t^\ast$ the last lift maximum such that this time lies inside the record (the Sch\"afer--Turek definition, \cref{sec:dfg}). The stationarity ratio \texttt{cl\_growth} is the lift amplitude on the last quarter of the window divided by that on the first quarter (by sample count, not by periods): it is close to $1$ for a saturated cycle, but not exactly $1$ even for a pure harmonic (it equals $1.02$ in the synthetic check above, where the quarters hold fractional periods). Synthetic errors of the statistics: period $3.7\times10^{-10}$, $\St$ $2.5\times10^{-11}$, $\bar C_L$ $1.3\times10^{-13}$, $C_{L,\rm rms}$ $4.7\times10^{-10}$ (exact $A/\sqrt2$), amplitude $1.9\times10^{-12}$.
+
+\textbf{No periodic regime.} With the option \texttt{require\_shedding} the run is reported as \texttt{NO\_CONVERGENCE} (not as NaN or as a smooth-looking \texttt{OK}) when $\St$ is not finite, fewer than two complete periods exist, the lift amplitude is below \texttt{min\_cl\_amp} ($0.02$ by default), or the phase fit below could not be made. The adapter turns this on, so a parameter box that crosses $\Rec$ produces failure-as-data rows for its steady corner (\cref{sec:contract}).
+
+\subsection{Phase-locked harmonic limit-cycle fit}\label{sec:cyclefit}
+Fields are sampled at the vertices every \texttt{avg\_every} steps during the window (frames of $u,v,p$ and the projected vorticity \cref{eq:vort}, stored in single precision). The crossings $t_k$ of \cref{sec:periods} serve as the clock: a snapshot at time $t_j\in[t_k,t_{k+1})$ is assigned the \emph{local phase}
+\begin{equation}\label{eq:localphase}
+\varsigma_j=\frac{t_j-t_k}{t_{k+1}-t_k}\in[0,1),
+\end{equation}
+so phase $0$ is the upward crossing of the period-mean-removed lift in each cycle, and each cycle is mapped to $[0,1)$ with its own length. The cycle is modelled by $N_h$ harmonics (default $N_h=4$),
+\begin{equation}\label{eq:fourier}
+\mathbf S(\varsigma)\approx\mathbf c_0+\sum_{m=1}^{N_h}\bigl(\mathbf a_m\cos2\pi m\varsigma+\mathbf b_m\sin2\pi m\varsigma\bigr)=\mathbf c_0+\sum_{m=1}^{N_h}\operatorname{Re}\bigl(\hat{\mathbf S}_m\,e^{2\pi\mathrm i\,m\varsigma}\bigr),\qquad\hat{\mathbf S}_m=\mathbf a_m-\mathrm i\,\mathbf b_m,
+\end{equation}
+where $\mathbf c_0,\mathbf a_m,\mathbf b_m$ are fields. The coefficients solve one linear least-squares problem, $\min\|\mathsf S-\mathsf B\mathsf C\|_F$, with the $(2N_h+1)$-column basis $\mathsf B_{j,:}=(1,\cos2\pi\varsigma_j,\sin2\pi\varsigma_j,\dots)$ over the snapshots inside $[t_0,t_M]$ and all vertices and components stacked as columns of $\mathsf S$ (one factorisation, all fields at once; at least $2N_h+1$ snapshots and three crossings are needed, otherwise the fit is not made). Outputs:
+$\mathbf c_0$ (\texttt{\_mean}), the complex harmonics $\hat{\mathbf S}_m$ (\texttt{\_harm}, $|\hat{\mathbf S}_m|$ is the amplitude at $mf$ and $\arg\hat{\mathbf S}_m$ its phase relative to the lift), the cycle $\mathbf S(k/K)$ at $K$ uniform phases (\texttt{\_cycle}, default $K=16$), the fluctuation RMS (\texttt{\_rms}: trapezoidal over $[t_0,t_M]$ about the trapezoidal mean when the snapshots cover that interval), and the relative residual
+$\|\mathsf S-\mathsf B\mathsf C\|_F/\|\mathsf S-\mathbf 1\mathbf c_0^{\!\top}\|_F$ (\texttt{cycle\_residual\_rms}), which measures the non-periodic part (modulation, drift) that the harmonic model cannot represent. For a periodic signal the RMS equals the Parseval value $\bigl(\tfrac12\sum_m|\hat{\mathbf S}_m|^2\bigr)^{1/2}$; \texttt{evaluate\_phase\_cycle} evaluates \cref{eq:fourier} at arbitrary phases.
+\emph{Invariance.} Shifting the clock of both the lift and the snapshots by a constant moves all $t_k$ and $t_j$ equally and leaves every $\varsigma_j$, hence every output, unchanged; this is the sense in which the outputs are independent of the arbitrary phase offset $\theta_0$ of \cref{sec:phase}. The price is that the lift acts as the clock: the construction presumes one upward crossing per cycle, i.e.\ a lift dominated by its fundamental.
+Synthetic check (part 5; $40$ vertices, $2$ components, $N_h=4$, harmonics of decaying size, $2$ complete periods): $\mathbf c_0$ recovered to $4.1\times10^{-10}$ (the plain window mean is off by $0.11$), $\hat{\mathbf S}_m$ to $1.1\times10^{-9}$, the cycle to $2.8\times10^{-9}$, the RMS against Parseval to $3.6\times10^{-7}$, residual $1.0\times10^{-9}$; \texttt{evaluate\_phase\_cycle} reproduces the stored cycle to round-off.
+
+\subsection{Streaming statistics}\label{sec:welford}
+When \texttt{t\_avg} is set but no cycle is requested ($K=0$ or $N_h=0$), no snapshots are stored: \texttt{OnlineFieldStats} updates a mean and a second moment per node and component with Welford's recursion,
+\begin{equation}\label{eq:welford}
+\delta=x_n-\bar x_{n-1},\quad\bar x_n=\bar x_{n-1}+\delta/n,\quad M_{2,n}=M_{2,n-1}+\delta\,(x_n-\bar x_n),\qquad x_{\rm rms}=\sqrt{M_{2,n}/n},
+\end{equation}
+which needs $O(n_v n_c)$ memory and is numerically stable (agreement with the batch mean and population standard deviation to $4\times10^{-15}$ and $7\times10^{-16}$ in part 5). It is a plain average over the equally spaced samples of the window, with the fractional-period leakage of any window average; the complete-period statistics of the fit above are the ones free of it. The same plain mean and RMS are also the fallback when the phase fit cannot be made.
+
+% =====================================================================================================
+\section{The solver--UQ interface \tImp\ (S6)}\label{sec:uqiface}
+\know{The solver is exposed to the UQ library (\texttt{uqkit}) through one small contract: a \emph{model} maps a parameter vector to a \emph{result} (scalars, fields on a fixed index set with their inner product, a status code, a cost). Surrogates act on the fields through a mass-weighted POD and Gaussian processes on the coefficients; calibration uses the exact sensitivities of \cref{sec:sens} when it can; and a synthetic-data guard forces the truth to come from a different discretisation than the one inverted. The only end-to-end studies so far are in the steady regime.}
+
+\subsection{The Model, Result and Status contract}\label{sec:contract}
+\textbf{Protocol.} A \texttt{uqkit} \texttt{Model} has a parameter space \texttt{space}, a list \texttt{scalar\_names}, a dictionary \texttt{field\_specs}, an integer \texttt{fidelity}, a \texttt{cost\_estimate}, and \texttt{evaluate($\theta$)} returning a \texttt{Result} $=$ (scalars, fields, status, cost, meta); it must be a deterministic function of $\theta$ and picklable (process pools use \texttt{spawn}). Extras: \texttt{config()} (hashed for resumable studies) and, optionally, \texttt{gradient}. The class \texttt{ufe.uq.CylinderModel} implements it for \texttt{cylinder\_channel}; core \texttt{ufe} never imports \texttt{uqkit} (\texttt{ufe.uq} is the only boundary), and a check in part 6 confirms that \texttt{isinstance(model, Model)} holds.
+\begin{itemize}[nosep]
+\item \textbf{Parameters.} Any subset of $(\Ubar,\nu,\tau)$ and the seven geometry parameters of \cref{sec:morph}, each with a distribution (default: uniform boxes; steady $\Ubar\in[0.10,0.30]$, $\nu\in[0.75,1.5]\times10^{-3}$, $\tau\in[-0.3,0.3]$, i.e.\ $\Re\approx7$--$40$; unsteady $\Ubar\in[0.75,1.25]$, $\nu\in[0.9,1.1]\times10^{-3}$, $\Re\approx68$--$139$; geometry boxes e.g.\ $R\in[0.035,0.065]$, $c_y\in[0.15,0.26]$, $\varrho\in[0.7,1.4]$, $\alpha\in[-0.35,0.35]$). The Reynolds number $\Ubar\,2R/\nu$ is recorded in the result metadata.
+\item \textbf{Modes and outputs.} \emph{Steady} (Newton solver): scalars $C_D,C_L,\Delta p,L_a$ (and optionally $\operatorname{Re}\lambda_1$, $\operatorname{Im}\lambda_1$, $\St_{\rm lin}$, \texttt{stable} from \cref{sec:stability}); fields \texttt{vel} $(n_v,2)$, \texttt{p}, \texttt{omega} $(n_v,1)$, optionally \texttt{vel\_p2}. \emph{Unsteady} (IPCS with the extraction of \cref{sec:s5}, defaults $\Dt=3\times10^{-4}$, $T=10$, $t_{\mathrm{avg}}=0.6T$, ramp $0.3$): scalars \texttt{St, period, cd\_mean, cd\_rms, cd\_amp, cl\_mean, cl\_rms, cl\_amp, dp\_mean, cl\_growth}; fields \texttt{vel\_mean, vel\_rms, p\_mean, omega\_mean, omega\_rms} and the cycle fields \texttt{vel\_cycle, omega\_cycle} of sample shape $(K,n_v,n_c)$ (more on request: harmonics as $[\mathrm{Re},\mathrm{Im}]$ columns or as magnitudes $|\hat{\mathbf S}_m|$).
+\item \textbf{FieldSpec.} Each field comes with a \texttt{FieldSpec}: number of nodes, components, the weights of \cref{eq:wnorm} (consistent $\Mm_1$, or $\mathbf m_1$ with \texttt{mass="lumped"}), the \texttt{mesh\_id} of the \emph{template} mesh and its reference coordinates, and for cycle fields the phase axis. Its inner product is $\sum_c\mathbf a_c^{\!\top}W\mathbf b_c$ summed over the sample's trailing axes, with no time weight (uniform phases, so a rectangle rule in the phase). Checked in part 6: the weights are the template $\Mm_1$ and the \texttt{mesh\_id} is the template's, the unsteady cycle field has shape $(16,1568,2)$.
+\item \textbf{Fidelity and cost.} \texttt{level0/1/2} map to fidelity $0/1/2$; \texttt{cost\_estimate} is a planning constant ($1.5$ for steady, $70$ for unsteady, times $2^{\text{fidelity}}$), not a measurement.
+\item \textbf{Identity.} \texttt{config()} contains the code version, mode, level, mass option, the full run configuration (hashed by canonical JSON, \cref{sec:comp}) and the output lists, so a study resumed with a different model is detected.
+\end{itemize}
+\textbf{Status.} The codes of the solver and of the library coincide name by name and by integer (\texttt{OK}\,0, \texttt{CFL\_BLOWUP}\,1, \texttt{MESH\_FAIL}\,2, \texttt{NO\_CONVERGENCE}\,3, \texttt{TIMEOUT}\,4, \texttt{OTHER}\,9), checked in part 6 and by a contract test. The adapter maps a failed run to a failed \texttt{Result} (no outputs, message in the metadata) and it \emph{never returns \texttt{OK} with a NaN}: a missing scalar is \texttt{OTHER}; a non-finite scalar, a missing field, or a field with the wrong shape or non-finite entries is \texttt{NO\_CONVERGENCE}, a result on a mesh whose \texttt{template\_id} differs from the model's template is \texttt{MESH\_FAIL}.
+Together with the guards of \cref{sec:guards} and the shedding requirement of \cref{sec:periods}, every non-smooth region of a parameter box becomes data (a status row) that the UQ layer can mask or learn.
+
+\subsection{Weighted POD and Gaussian-process surrogates on the template mesh}\label{sec:podgp}
+\textbf{Weighted POD.} Let $X\in\R^{n\times M}$ hold $n$ flattened samples ($M=n_vn_c$, times $K$ for cycle fields), $\bar x$ their mean, $X_c=X-\mathbf 1\bar x^{\!\top}$ and $W=\mathrm{blockdiag}(\Mm_1)$ over components (and phases). The weighted POD is the SVD
+\begin{equation}\label{eq:pod}
+X_cW^{1/2}=U\operatorname{diag}(\sigma)V^{\!\top},\qquad\phi_k=W^{-1/2}v_k,\quad\ip{\phi_j}{\phi_k}_W=\delta_{jk},\quad c_k(x)=\ip{\phi_k}{x-\bar x}_W,
+\end{equation}
+and by the Eckart--Young theorem~\cite{eckartyoung}\tbv\ the rank-$r$ truncation minimises the $W$-Frobenius error over all rank-$r$ approximations, which equals $\bigl(\sum_{k>r}\sigma_k^2\bigr)^{1/2}$ on the training set. Because $\Mm_1$ is the mass matrix and not the identity, the optimality is for the $L^2$ error of the fields, independent of how the vertices are distributed.
+The library computes it by the snapshot method (the eigenproblem of the $n\times n$ Gram matrix $X_cWX_c^{\!\top}$, needing only products $W\mathbf v$, so the sparse consistent mass is used without factorisation), then re-orthonormalises the modes in the $W$ product. Verified in part 6 on 24 smooth synthetic fields on the level-0 template with rank 5: the modes satisfy $\Phi^{\!\top}\Mm_1\Phi=I$ to $1.3\times10^{-15}$; the training error $3.564102\times10^{-2}$ equals the Eckart--Young tail of an independent dense SVD of $X_cL$ (with $\Mm_1=LL^{\!\top}$ Cholesky), and a basis from the Euclidean SVD of the same rank has the larger $W$-error $3.567521\times10^{-2}$ (the difference is small for this data).
+\textbf{Gaussian-process regression.} The coefficients $c_k(\theta)$ and the scalars are regressed on the unit-cube coordinates $u=F_{\rm prior}(\theta)$ of the parameters. For one output, $f\sim\mathcal{GP}(\mu,k)$ with an ARD Mat\'ern-$5/2$ kernel~\cite{rasmussen}\tbv\ (the library default and the choice of the studies),
+\begin{equation}\label{eq:gp}
+k(u,u')=\sigma_f^2\Bigl(1+\sqrt5\,r+\tfrac53r^2\Bigr)e^{-\sqrt5\,r},\quad r^2=\sum_j\frac{(u_j-u'_j)^2}{\ell_j^2},\qquad
+\hat f(u_*)=\mu+\mathbf k_*^{\!\top}\bm\zeta,\quad \operatorname{var}(u_*)=\sigma_f^2-\mathbf k_*^{\!\top}K_y^{-1}\mathbf k_*,
+\end{equation}
+with $K_y=K+\sigma_n^2I+\text{(relative nugget)}\,\sigma_f^2I$ (default nugget $10^{-8}$) and $\bm\zeta=K_y^{-1}(\mathbf y-\mu)$; the mean $\mu$ is the training mean, outputs are standardised before the fit, the hyper-parameters $(\ell_j,\sigma_f^2[,\sigma_n^2])$ maximise the log marginal likelihood by L-BFGS-B with random restarts inside documented bounds (length scales in $[0.02,10]$ of the unit cube) and weak Gaussian priors on the logarithms of the length scales and of $\sigma_f^2$, and the predictive variance is floored at the nugget (\texttt{uq/uqkit/surrogate/gp.py}). The POD coefficients of a field share one kernel (the default \texttt{shared\_kernel}) with one pooled standardisation; scalar outputs are fitted one at a time in the cross-validation of the studies.
+The field prediction is $\hat x(u)=\bar x+\sum_{k\le r}\hat c_k(u)\phi_k$. Since $\hat x-\bar x$ lies in $\operatorname{span}\{\phi_k\}$ and the $W$-orthogonal projection of $x$ onto that span is $\bar x+\sum_kc_k(x)\phi_k$, the error splits in the $W$ norm, $\|x-\hat x\|_W^2=\|x-Px\|_W^2+\|Px-\hat x\|_W^2$ (truncation plus regression, the field-surrogate error budget of \cref{sec:uq}).
+
+\textbf{Scores.} 5-fold cross-validation with the field score $Q^2=1-\sum_i\|x_i-\hat x_i\|_W^2\big/\sum_i\|x_i-\bar x_{\rm train}\|_W^2$ (the baseline is the mean field of the training fold), the relative error $\bigl(\sum\|x_i-\hat x_i\|_W^2/\sum\|x_i\|_W^2\bigr)^{1/2}$ and the relative POD tail; for scalars $Q^2$, the normalised RMSE and the empirical coverage of the $90\%$ predictive interval.
+\begin{table}[ht]\centering\small
+\begin{tabular}{@{}lcccc@{}}\toprule
+ & \multicolumn{2}{c}{steady, 3 parameters $(\Ubar,\nu,\tau)$} & \multicolumn{2}{c}{steady, 5 parameters $(\Ubar,R,c_y,\varrho,\alpha)$}\\
+ & $Q^2$ & cov$_{90}$ / POD tail & $Q^2$ & cov$_{90}$ / POD tail\\\midrule
+$C_D$ & $0.999846$ & $0.922$ & $0.993669$ & $0.859$\\
+$C_L$ & $0.999878$ & $0.938$ & $0.922267$ & $0.953$\\
+$\Delta p$ & $0.999999$ & $1.000$ & $0.997485$ & $0.922$\\
+$L_a$ & $0.999987$ & $1.000$ & $0.991404$ & $0.875$\\
+\texttt{vel} (field) & $0.999986$ & $7.2\times10^{-4}$ & $0.998184$ & $5.6\times10^{-3}$\\
+\texttt{p} (field) & $0.999988$ & $6.4\times10^{-4}$ & $0.995898$ & $7.0\times10^{-3}$\\
+\texttt{omega} (field) & $0.999964$ & $1.3\times10^{-3}$ & $0.987922$ & $2.1\times10^{-2}$\\\bottomrule
+\end{tabular}
+\caption{Surrogate skill on level-0 steady Newton campaigns of 64 Sobol samples, all successful: left, $(\Ubar,\nu,\tau)$ (\texttt{docs/verification/S6\_STUDY.md}, POD rank 6); right, five parameters including morphed geometry (\texttt{S4\_STUDY.md}, rank 8). For fields the last column is the relative POD tail (training set), for scalars the coverage of the 90\% interval. The same cross-validation of the prototype probe gave $Q^2=0.998$ but $0.72$ coverage for $L_a$ (\cref{tab:bites}).}
+\label{tab:uqcv}
+\end{table}
+The geometry case needs no interpolation between meshes: the fields of the morphed samples are vectors on the common template index set (\cref{sec:morph}), so POD and GP act on them like on any other parameter. The weakest outputs are those with sign changes or sharp geometry dependence ($C_L$: $Q^2=0.922$, the interaction between $\varrho$ and $\alpha$ is captured by the total Sobol indices of the report) and the vorticity.
+Sensitivity analysis on the same surrogates (GP-based and polynomial-chaos Sobol indices, field Sobol maps, active subspaces) is performed in the library; the velocity-field total index for $\Ubar$ in the steady study is $0.985$ (aggregated over the field), and $\nu$ and $\tau$ contribute $0.008$ and $0.010$ (\texttt{S6\_STUDY.md}).
+
+\subsection{Exact gradients and their use in calibration}\label{sec:uqgrad}
+\textbf{What the adapter provides.} In steady mode, when all parameters are among $(\Ubar,\nu,\tau)$, \texttt{model.gradient($\theta$)} returns the derivatives of each scalar ($C_D,C_L,\Delta p,L_a$) and each field (\texttt{vel}, \texttt{p}, \texttt{omega}, \texttt{vel\_p2}) with respect to the parameters in the order of the space (arrays of shape $(\ldots,d)$), obtained from the forward sensitivities of \cref{sec:sens}: one solve of the steady problem, one factorisation of $\mathcal J_{FF}$ and one back-solve per parameter; the QoI derivatives follow \cref{eq:dLa} and the force formulas, and the vorticity derivative is the projection \cref{eq:vort} applied to $\dot\bu$ (linear). With any geometry parameter, or in unsteady mode, \texttt{gradient} is \texttt{None} and the library falls back to central finite differences of the whole forward map (step $6\times10^{-6}$ times the prior scale).
+\emph{Check} (part 6, level 0, $\theta=(0.2,10^{-3},0.05)$): against central differences of the adapter's own \texttt{evaluate} (full Newton solves) the scalar gradients agree to $1.4\times10^{-9}$ ($C_D$), $2.7\times10^{-7}$ ($C_L$, the small difference of two forces, \cref{app:consistency}), $2.2\times10^{-9}$ ($\Delta p$) and $1.7\times10^{-8}$ ($L_a$), and the field gradients to $9.9\times10^{-9}$ (velocity), $1.8\times10^{-9}$ (pressure) and $1.1\times10^{-8}$ (vorticity) in the relative $W$ norm.
+
+\textbf{Forward map and posterior.} Calibration works in standard-normal coordinates. With $F_j$ the prior CDF of parameter $\theta_j$, $z_j=\Phi^{-1}(F_j(\theta_j))$ makes the prior exactly $\mathcal N(0,I)$ and $\dd\theta_j/\dd z_j=\varphi(z_j)/p_j(\theta_j)$. For the observations $\mathbf y=G(\theta)+\bm e$, $\bm e\sim\mathcal N(0,\mathsf C)$ (the noise model; $\mathsf C$ diagonal in the studies), with $G$ the forward map (selected scalars or fields, optionally through a linear observation operator),
+\begin{equation}\label{eq:gradz}
+\log\pi(\mathbf z)=-\tfrac12|\mathbf z|^2-\tfrac12\mathbf r^{\!\top}\mathsf C^{-1}\mathbf r+\text{const},\ \ \mathbf r=\mathbf y-G(\theta(\mathbf z));\qquad\nabla_{\!\mathbf z}\log\pi=-\mathbf z+\operatorname{diag}\!\Bigl(\frac{\dd\theta}{\dd z}\Bigr)\,\mathsf J^{\!\top}\mathsf C^{-1}\mathbf r,\ \ \mathsf J=\pd{G}{\theta}.
+\end{equation}
+With the exact $\mathsf J$ from \texttt{model.gradient} the gradient costs one solve plus back-solves instead of the $2k+1$ solves of central differences. The MAP point is found by L-BFGS-B on \cref{eq:gradz}; the Laplace approximation uses the Gauss--Newton Hessian $H=I+\mathsf J_z^{\!\top}\mathsf C^{-1}\mathsf J_z$ ($\mathsf J_z=\mathsf J\operatorname{diag}(\dd\theta/\dd z)$), $\operatorname{cov}_z=H^{-1}$ and the evidence $\log\pi(\mathbf z_{\rm MAP})+\tfrac{k}{2}\log2\pi-\tfrac12\log\det H$ ($k$ the dimension of $\mathbf z$), exact for a linear forward map and neglecting the curvature of $G$ otherwise; it needs fixed noise and no surrogate-variance inflation. With a GP forward map and inflation the covariance becomes $\mathsf C+\operatorname{diag}(\mathbf v)$, $\mathbf v$ the GP predictive variance of the observations (diagonal approximation, outputs treated as independent), and the gradient is then finite-difference.
+\emph{Check} (part 6): the analytic gradient \cref{eq:gradz} of the posterior built on the finite-element model (3 parameters, 4 scalar observations) agrees with central differences of the log-posterior to $1.4\times10^{-8}$ relative; with a geometry parameter in the calibrated set the forward map reports no analytic Jacobian. In the steady study the Laplace approximation on the direct level-0 finite-element model with exact Jacobians took $45.7$~s against $1.4$~s for the tempered SMC on the level-0 GP (\texttt{S6\_STUDY.md}); the Laplace routine evaluates the density on all of its draws, so it was run with $10$ draws (\texttt{PLAN.md}, A.13).
+
+\subsection{Non-inverse-crime set-up and the first end-to-end study}\label{sec:nic}
+Synthetic calibration data generated by the model that is then inverted make the problem too easy (the discretisation error cancels: an \emph{inverse crime}). The library therefore provides \texttt{synthetic\_data(truth, $\theta^\star$, noise, rng, inversion=\dots)}, which raises an error when \texttt{is\_inverse\_crime(truth, inversion)} holds, i.e.\ when both are the same \texttt{Model} type with equal \texttt{config()}, equal fidelity and equal field \texttt{mesh\_id}s. Part 6 checks that level 0 against level 0 is flagged, level 0 against level 1 is not (they differ in mesh, $n_v=1{,}568$ against $2{,}521$, and fidelity), and that the guard refuses the identical pair.
+In the steady study the truth is the level-1 model at $\theta^\star=(\Ubar,\nu,\tau)=(0.21,\,1.05\times10^{-3},\,0.08)$, observed through $(C_D,C_L,\Delta p,L_a)$ with independent noise of standard deviation $0.01\max(|y_i|,0.02)$, and the inversion uses level 0. The relative level-0 versus level-1 discrepancies of the four noise-free observables are $(1.6\times10^{-4},\,1.8\times10^{-3},\,4.0\times10^{-3},\,1.4\times10^{-4})$, below the noise level, so the posterior is expected to recover $\theta^\star$ up to a few standard deviations.
+Two independent inversions on level 0 gave posterior means $(0.211879,\,1.05581\times10^{-3},\,0.0800187)$ (tempered SMC on the GP surrogate with variance inflation) and $(0.211871,\,1.05577\times10^{-3},\,0.0800184)$ (Laplace on the finite-element model with exact Jacobians), with $z$-errors $(1.7,0.7,0.02)$ and $(1.76,0.72,0.03)$ with respect to $\theta^\star$ (\texttt{S6\_STUDY.md}). The two methods agree to four to five digits while both sit $\approx1.7$ posterior standard deviations from the truth in $\Ubar$; since a Laplace run on the finite-element model involves no surrogate, the offset is a property of the data (noise realisation and level-0/level-1 gap, the latter attributed in the S5--S6 spec to the $0.4\%$ discretisation gap of $\Delta p$), not of the surrogate. Only the steady regime has been run end to end; the unsteady path of the adapter has contract tests but no campaign yet (\texttt{PLAN.md}, A.14).
+
+% =====================================================================================================
 \section{UQ-side mathematics (provisional) \tProv}\label{sec:uq}
-\know{Not developed yet. This half-page lists what will be covered once the solver side is stable.}
+\know{The parts of the UQ mathematics that touch the solver are written (\cref{sec:s5,sec:uqiface}). This section lists what is still provisional; items marked ``written'' point to the section that covers the solver-facing part only.}
 \begin{itemize}
-\item \textbf{Parameter transforms}: mapping physical parameters (roles uncertain/design/calibrate/nuisance) to the unit cube and to standard-normal space; inverse CDF; input fields by Karhunen--Lo\`eve expansion.
-\item \textbf{Fields as vectors} with a mass-weighted inner product $\ip{\mathbf a}{\mathbf b}_W=\mathbf a^{\!\top}W\mathbf b$ ($W$ from the lumped $\Pk1$ mass $\mathbf m_1$ of \cref{eq:operators}), so that discrete norms approximate $L^2(\Omega)$ norms independently of the mesh.
-\item \textbf{Weighted POD} (proper orthogonal decomposition) and the Eckart--Young optimality of the truncated singular value decomposition in the $W$-norm; space--time POD and input KL.
-\item \textbf{The phase problem and the limit-cycle representation} (\cref{sec:phase}): time-mean, RMS, harmonic-amplitude fields and phase-locked snapshots as the learnable outputs.
-\item \textbf{Gaussian-process regression}: kernels, hyper-parameter fit, predictive variance, noise/nugget; calibration of the predictive intervals.
-\item \textbf{Sparse polynomial chaos and Sobol indices}: orthogonal polynomial bases, sparse regression, variance decomposition and bootstrap confidence intervals; Morris screening, HSIC, active subspaces.
-\item \textbf{Field-surrogate error budget}: reduction (truncation) error versus regression error; mesh/discretisation error as a third term.
-\item \textbf{Validation metrics}: cross-validated $Q^2$, coverage of predictive intervals, CRPS; skill against a mean-field baseline.
-\item \textbf{Planned layers}: global sensitivity analysis and per-node Sobol maps; Bayesian calibration (MAP/Laplace, MCMC, SMC, EKI) with surrogate-variance inflation and an ``inverse crime'' guard; robust optimisation (SAA, CVaR, Bayesian optimisation); multi-fidelity (MFMC/MLMC, co-kriging).
+\item \textbf{Parameter transforms}: mapping physical parameters (roles uncertain/design/calibrate/nuisance) to the unit cube and to standard-normal space; inverse CDF (the standard-normal coordinates of calibration are written, \cref{sec:uqgrad}); input fields by Karhunen--Lo\`eve expansion.
+\item \textbf{Fields as vectors} with a mass-weighted inner product: \emph{written} (\cref{sec:fieldnorm}); the default is the consistent $\Pk1$ mass $\Mm_1$, the lumped $\mathbf m_1$ an option.
+\item \textbf{Weighted POD} and the Eckart--Young optimality of the truncated SVD in the $W$-norm: \emph{written} (\cref{sec:podgp}); space--time POD and input KL remain provisional.
+\item \textbf{The phase problem and the limit-cycle representation}: \emph{written} for the solver outputs (\cref{sec:phase,sec:s5}): period-mean and RMS fields, complex phase-locked harmonics and the $K$-phase cycle as learnable outputs. No unsteady surrogate campaign has been run yet.
+\item \textbf{Gaussian-process regression}: the Mat\'ern-$5/2$ ARD model actually used is stated in \cref{sec:podgp}; kernel comparison, noise/nugget choices and calibration of the predictive intervals remain provisional.
+\item \textbf{Sparse polynomial chaos and Sobol indices}: orthogonal polynomial bases, sparse regression, variance decomposition and bootstrap confidence intervals; Morris screening, HSIC, active subspaces (used in the studies, not derived here).
+\item \textbf{Field-surrogate error budget}: truncation versus regression error is written (\cref{sec:podgp}); the mesh/discretisation error as a third term (level 0 against level 1, \cref{sec:nic}) is not.
+\item \textbf{Validation metrics}: cross-validated $Q^2$ and interval coverage are defined where used (\cref{sec:podgp}); CRPS and skill against other baselines remain provisional.
+\item \textbf{Planned layers}: Bayesian calibration (the gradient, Laplace and the non-inverse-crime guard are written, \cref{sec:uqgrad,sec:nic}; MCMC, SMC and EKI are not), robust optimisation (SAA, CVaR, Bayesian optimisation); multi-fidelity (MFMC/MLMC, co-kriging).
 \end{itemize}
 
 % =====================================================================================================
@@ -936,10 +1140,11 @@ Since S3 the transition is located without time marching ($\lambda_1(\theta)$ an
 \item \textbf{S1--S2 (done):} package \texttt{ufe}, run identity, statuses, restart (\cref{sec:comp}); isoparametric cells (\cref{sec:iso,sec:quad,sec:geomerr}); coupled steady solver (\cref{sec:steady}); verification ladder (\cref{sec:verif}); verified DFG definitions and three mesh levels (\cref{sec:dfg}).
 \item \textbf{S3 (done):} Newton's method with globalisation (\cref{sec:newton}), parametric sensitivities (\cref{sec:sens}), linear stability and $\Rec$ (\cref{sec:stability}), non-symmetric and shifted solves (\cref{sec:linalg}), S3 rows of \cref{tab:ladder}; the measured confined $\Rec$ in \cref{sec:physics,sec:wake}, \cref{tab:bites} and the bifurcation subsection.
 Open: a literature value of $\Rec$ for this geometry (keep \tbv\ until checked at the source); analytic geometry sensitivities (FD over morphed meshes today).
-\item \textbf{S4 (done, this version):} declarative \texttt{CaseSpec} + tag registry, template mesh + obstacle-distance stiffened $\Pk1$ harmonic-extension morphing, isoparametric \texttt{Ellipse} re-projection, curved-cell $\det J$ and angle quality guards (\cref{sec:topology,sec:meshing}), row of \cref{tab:bites}, and Part 4 of \texttt{code\_consistency.py}.
-\item \textbf{S5/S6} (QoI and field extraction, UQ adapter on \texttt{ufe}): extend \cref{sec:qoi} and \cref{sec:phase} (final phase convention, harmonic fields, smoother recirculation length); record the choice of mesh level(s) for the first study (\cref{sec:dfg}); the chain rule of the sensitivities to the UQ coordinates and the regime label from \texttt{stable} (\cref{sec:sens,sec:stability}).
+\item \textbf{S4 (done):} declarative \texttt{CaseSpec} + tag registry, template mesh + obstacle-distance stiffened $\Pk1$ harmonic-extension morphing, isoparametric \texttt{Ellipse} re-projection, curved-cell $\det J$ and angle quality guards, $\Rec$ versus aspect ratio (\cref{sec:topology,sec:morph,sec:ellipse,sec:harmonic,sec:guards,sec:hopfshift}), row of \cref{tab:bites}, and Part 4 of \texttt{code\_consistency.py}.
+\item \textbf{S5 (done, this version):} consistent $\Pk1$ mass matrix and field norms, two-pass period detection, complete-period statistics, phase-locked harmonic fit and streaming statistics (\cref{sec:s5}, \cref{sec:qoi,sec:phase}); Part 5 of \texttt{code\_consistency.py} (synthetic periodic data; no solver-data unsteady campaign has been analysed yet, so the quoted unsteady figures remain those of the prototype probe).
+\item \textbf{S6 (done, this version):} \texttt{ufe.uq.CylinderModel} and the \texttt{uqkit} contract, weighted POD and GP on the template mesh, exact gradients in calibration, the non-inverse-crime set-up and the first steady study (\cref{sec:uqiface}); Part 6 of \texttt{code\_consistency.py}. Open: unsteady and geometry-calibration studies (geometry gradients are finite differences), analytic geometry sensitivities.
 \item \textbf{Upgrades on demand} (rotational IPCS, BDF2--EXT2, OIFS): when adopted, rewrite \cref{sec:splitting,sec:upgrades,sec:cfl}, add the measured orders to \cref{tab:ladder} and flip the tags.
-\item \textbf{UQ-side chapter}: insert it as a new section between the present \cref{sec:bites} and \cref{sec:uq}, replacing the provisional list by definitions and one worked derivation per topic; keep the provisional tag only for topics not yet written. A new chapter for each additional physics (heat, non-Newtonian, 3-D) should follow the pattern ``what you need to know / formulation / implementation / where it bites''.
+\item \textbf{UQ-side chapter}: extend \cref{sec:uqiface} (between \cref{sec:s5} and \cref{sec:uq}) topic by topic, replacing the provisional list of \cref{sec:uq} by definitions and one worked derivation per topic; keep the provisional tag only for topics not yet written. A new chapter for each additional physics (heat, non-Newtonian, 3-D) should follow the pattern ``what you need to know / formulation / implementation / where it bites''.
 \item \textbf{Always:} re-run \texttt{docs/theory/checks/code\_consistency.py} (with the repository environment), update the numbers in the tables from the repository files they quote (\texttt{docs/verification/}), and keep literature values marked \tbv\ until verified against the source.
 \end{itemize}
 
@@ -985,7 +1190,18 @@ z,\ \mu;\ \omega_g,\ \St_g;\ \omega_c,\ \St_c & shift, $\mu=1/(\lambda-z)$; shif
 \multicolumn{2}{@{}l}{\textbf{Time stepping}}\\
 \Dt,\ \bu^n,\ \bu^*,\ \bp^n & time step, state at level $n$, tentative velocity, pressure at level $n$\\
 \varphi_{\text{(scalar)}}=p^{n+1}-p^n & pressure increment (the same symbol $\varphi$ with a dof vector $\bm\varphi$ is used; the basis functions $\varphi_j$ always carry an index)\\
-\ip{\cdot}{\cdot} & $L^2$ inner product\\\bottomrule
+\ip{\cdot}{\cdot} & $L^2$ inner product\\
+\multicolumn{2}{@{}l}{\textbf{Morphing, phase-invariant outputs, UQ interface (S4--S6)}}\\
+\theta_g=(L,H,c_x,c_y,R,\varrho,\alpha) & geometry parameters; $\varrho=r_x/r_y$ aspect ratio, $\alpha$ obstacle rotation (not the line-search factor $\alpha_k$), $r_x=R\sqrt\varrho$, $r_y=R/\sqrt\varrho$, $\eta$ ellipse parameter \cref{eq:ellipse}\\
+e_x,\ e_y & half-extents of the rotated ellipse along the axes (clearance guard)\\
+\Omega_0,\ \Th^0,\ \vx_0,\ \vd,\ \bm\delta & reference domain, template mesh, template vertex, vertex displacement \cref{eq:morph}, prescribed boundary displacement\\
+\kappa,\ \ell_0,\ d_{\min},\ d_{\mathrm{obs}},\ K_\kappa & stiffness of the harmonic extension \cref{eq:kappa}, its length scale and floor, distance to the obstacle facets, stiffness matrix \cref{eq:Kkappa}\\
+\Mm_1,\ \mathbf m_1 & consistent and lumped $\Pk1$ mass; $\Mm_1=\Mm_p$ \cref{eq:operators,eq:wnorm}\\
+\ip{\mathbf a}{\mathbf b}_W,\ \norm{\cdot}_W & mass-weighted field inner product and norm \cref{eq:wnorm}\\
+t_k,\ \varsigma,\ N_h,\ K & upward lift crossings, local phase \cref{eq:localphase}, number of harmonics, number of cycle phases\\
+\hat{\mathbf S}_m=\mathbf a_m-\mathrm i\mathbf b_m,\ \mathbf c_0 & complex harmonic and period-mean field of the cycle fit \cref{eq:fourier}\\
+\phi_k,\ \sigma_k,\ c_k & $W$-orthonormal POD modes, singular values and coefficients \cref{eq:pod}; $\sigma_f,\ell_j$ GP signal scale and length scales \cref{eq:gp}\\
+\mathbf z,\ \mathsf J,\ \mathsf C & standard-normal calibration coordinates, forward-map Jacobian, noise covariance \cref{eq:gradz}\\\bottomrule
 \end{longtable}}
 
 \section{Glossary}\label{app:glossary}
@@ -993,15 +1209,20 @@ z,\ \mu;\ \omega_g,\ \St_g;\ \omega_c,\ \St_c & shift, $\mu=1/(\lambda-z)$; shif
 \item[Barycentric coordinates] the affine weights $L_i$ expressing a point of a triangle as a convex combination of its vertices.
 \item[CFL condition] Courant--Friedrichs--Lewy: stability condition $|\vu|\Dt/h\lesssim C$ of explicit advection schemes.
 \item[Crank--Nicolson] second-order implicit time scheme using the average of the old and new levels.
+\item[Gaussian process (GP)] prior over functions defined by a mean and a kernel; conditioning on data gives a predictive mean and variance (\cref{eq:gp}).
+\item[Harmonic extension] the function with prescribed boundary values that minimises $\int\kappa|\nabla\vd|^2$ (\cref{eq:morph}); used here to deform a mesh.
 \item[Hopf bifurcation] loss of stability of a steady state to a pair of complex eigenvalues crossing the imaginary axis; a periodic orbit (limit cycle) is born.
 \item[Implicit-function theorem] if $\mathbf R(\mathbf x;\theta)=\mathbf 0$ with invertible $\mathcal J=\partial\mathbf R/\partial\mathbf x$, the solution $\mathbf x(\theta)$ is locally smooth and $\dot{\mathbf x}=-\mathcal J^{-1}\partial\mathbf R/\partial\theta$.
 \item[Index-2 DAE] differential--algebraic system that needs two ``steps'' (one differentiation of the constraint plus the ODE) to be reduced to an ODE; here, velocity ODE plus divergence constraint with the pressure as multiplier.
 \item[Inf--sup (LBB) condition] \cref{eq:infsup}; compatibility condition between the velocity and pressure spaces.
+\item[Inverse crime] generating synthetic data with the same discretisation that is then used to invert them, so that the discretisation error cancels (\cref{sec:nic}).
 \item[Isoparametric element] element whose geometry map uses the same basis as the unknown ($\Pk2$ here), so that cells along a curved boundary are curved.
 \item[Manufactured solution (MMS)] a chosen exact solution inserted in the equations to obtain the source term, used to measure convergence orders.
 \item[Mass matrix / stiffness matrix] $\Mm_{ij}=\int\varphi_i\varphi_j$, $\Km_{ij}=\int\nabla\varphi_i\!\cdot\!\nabla\varphi_j$.
 \item[Natural / essential boundary condition] a natural condition follows from the weak form (the boundary term is omitted); an essential one is imposed on the function space.
 \item[Newton's method] iteration $\mathcal J\bm\delta=-\mathbf R$ with the exact Jacobian; quadratic convergence near a solution with non-singular Jacobian.
+\item[Phase-locked cycle] the limit cycle expressed as a function of the phase of the lift (\cref{eq:fourier}), independent of the arbitrary start of the clock.
+\item[POD (proper orthogonal decomposition)] best low-rank basis of a set of snapshots in a given inner product, from a (weighted) SVD; here the $L^2$-type product $\ip{\cdot}{\cdot}_W$ (\cref{eq:pod}).
 \item[Picard (Oseen) iteration] fixed-point iteration for steady Navier--Stokes in which the transporting velocity is frozen at the previous iterate.
 \item[Projection method] fractional-step method: advance velocity ignoring the constraint, then project onto divergence-free fields (Chorin--Temam).
 \item[Quadrature degree] the highest polynomial degree integrated exactly by the rule; degree 5 for the operators here.
@@ -1012,7 +1233,7 @@ z,\ \mu;\ \omega_g,\ \St_g;\ \omega_c,\ \St_c & shift, $\mu=1/(\lambda-z)$; shif
 \end{description}
 
 \section{Code-consistency log}\label{app:consistency}
-Checks of \texttt{docs/theory/checks/code\_consistency.py} (output saved next to it; part 1 on the prototype, part 2 on \texttt{ufe}, part 3 on the S3 additions). The code was not modified.
+Checks of \texttt{docs/theory/checks/code\_consistency.py} (output saved next to it; part 1 on the prototype, part 2 on \texttt{ufe}, part 3 on the S3 additions, part 4 on S4, part 5 on S5, part 6 on S6). The code was not modified.
 \begin{itemize}
 \item \textbf{Matches, prototype (inherited unchanged by \texttt{ufe}):} the IPCS steps \cref{eq:ipcs1}--\cref{eq:ipcs3} (signs, $\Dm^{\!\top}\bp^n$ on the right, $\Mm/\Dt\pm\tfrac\nu2\Km$, $\Kp\bm\varphi=-\Dm\bu^*/\Dt$, $\Mm(\bu^{n+1}-\bu^*)=-\Dt\,\Gm\bm\varphi$); the $\Pk2$ basis and node order \cref{eq:p2}; the rule \cref{eq:quad7} (exact to degree 5, error $1.6\times10^{-4}$ at degree 6); $\Gm=-\Dm^{\!\top}$ on interior rows;
 the mean-preserving tilt \cref{eq:tilt}; $p=0$ at the outflow vertices; constants in the kernel of $\Km$; $\sum$ of lumped mass $=|\Omega_h|$.
@@ -1037,6 +1258,20 @@ $\mathcal M=\mathrm{blockdiag}(\Mm,\Mm,0)$ exactly; at $\Re=45$ independently re
 (ix)~the eigenpair residual check raises only on the leading pair (spec: every reported pair; all are below $10^{-13}$ here);
 (x)~\texttt{benchmarks/s3\_study.py} computes the sensitivities and $\Re=20$ eigenvalues of \texttt{S3\_RESULTS.md} at the Picard state (last solve of its loop), $3\times10^{-10}$ from Newton's: immaterial at the digits quoted (reproduced here at the Newton state);
 (xi)~\texttt{S2\_VERIFICATION.md} has no Newton Kovasznay row yet (the row of \cref{tab:ladder} was measured with the code); (xii)~part 2 of the script now uses \texttt{jacobian(x, newton=False)} (\texttt{SteadyNS.\_system} was removed), with unchanged results.
+\item \textbf{Matches, S4} (level 0): projected chord midpoints of a rotated ellipse equal the parametric arc midpoints ($5.6\times10^{-17}$, \cref{eq:ellproj}); the harmonic extension reproduces zero data, rigid translations ($1.6\times10^{-16}$, non-uniform $\kappa$) and affine data for uniform $\kappa$ ($8.3\times10^{-17}$); $\ell_0=0.05000$ and $d_{\min}=0.00204$ (\cref{eq:kappa}); a morphed sample ($R=0.06$, $c_y=0.16$, $\varrho=1.35$, $\alpha=-0.3$, $H=0.44$) has the template's cells and \texttt{template\_id}, minimum angle $24.82^\circ$ and determinant ratio $0.686$; the tag registry lists \texttt{cylinder}, \texttt{inflow}, \texttt{outflow}, \texttt{wall} and the seven geometry parameters.
+\item \textbf{Matches, S5} (part 5): $\Mm_1$ symmetric positive definite, row sums equal to $\mathbf m_1$ ($1.3\times10^{-18}$), $\mathbf 1^{\!\top}\Mm_1\mathbf 1$ equal to the isoparametric area; on synthetic periodic signals, the two-pass crossings are exact to $6.9\times10^{-10}$ (one pass: $1.1\times10^{-2}$), the complete-period statistics, the harmonic fit and its Parseval RMS recover the exact values to $10^{-7}$ or better, \texttt{evaluate\_phase\_cycle} reproduces the cycle to round-off, and the Welford statistics equal the batch ones to $4\times10^{-15}$.
+\item \textbf{Matches, S6} (part 6): \texttt{ufe.Status} equals \texttt{uqkit} \texttt{Status} name by name and integer by integer; the \texttt{FieldSpec} weights are the template $\Mm_1$ with the template \texttt{mesh\_id}; \texttt{model.gradient} equals central differences of \texttt{model.evaluate} (scalars to $2.7\times10^{-7}$, fields to $1.1\times10^{-8}$) and the posterior gradient \cref{eq:gradz} equals central differences of the log-posterior ($1.4\times10^{-8}$); the weighted POD is $\Mm_1$-orthonormal ($1.3\times10^{-15}$) and its training error equals the Eckart--Young tail of an independent SVD; the inverse-crime guard separates level 0 from level 1 and refuses the identical pair.
+\item \textbf{Discrepancies found and corrected in this document (S4--S6).}
+(xiii)~the morphing paragraph gave the outer-boundary displacement only for unchanged $L,H$ (zero); the code prescribes the affine stretch $(\epsilon_xx_0,\epsilon_yy_0)$ on \emph{all} outer tags, zero only in that case (\cref{sec:harmonic}), and the document did not say that $\kappa$ is sampled at quadrature points from the distance to the \emph{straight} template facets;
+(xiv)~the Strouhal bullet and the phase convention spoke of the ``mean-removed lift'' without saying which mean; the code removes the \emph{period} mean, computed over complete cycles in a second pass (\cref{sec:periods});
+(xv)~the table row on topology change quoted ``$n_v$ from $1{,}498$ to $1{,}643$ for $R\in[0.04,0.06]$'' without a source in the repository; the S4 study reports $1{,}497$ to $1{,}618$ for $R\in[0.038,0.065]$ and $\le0.018\%$ on $C_D$ ($\le0.075\%$ on $L_a$), now quoted;
+(xvi)~$\mathbf m_1$ was named as the UQ weight vector; the adapter's default is the consistent $\Mm_1$ (\cref{eq:wnorm}), $\mathbf m_1$ an option;
+(xvii)~the guard paragraph described the determinant ratio as ``checked at degree-5 points and all six $\Pk2$ nodes of curved cells''; the code uses the area ratio on straight cells, the ratio $\det J/\det J^0$ on curved cells, and additionally requires $\det J/(2|T|)>0$ on curved cells and positive straight-triangle areas (\cref{sec:guards}); the semi-axis ratio, written $\gamma$ (the scale factor of \cref{eq:euler}), is now $\varrho$;
+(xviii)~the rows of \cref{tab:bites} marked phase-invariant outputs and mesh-noisy QoIs as planned (S5) although implemented, and the sentence on geometry derivatives and the adapter chain rule referred to S4 and S6 as future (updated);
+(xix)~the recirculation-length definition measured from the rear apex $\vx_e$; for a rotated ellipse the code measures from the intersection of $y=y_c$ with the obstacle (\cref{sec:qoi}).
+\item \textbf{Remarks, S5--S6, no change made.}
+(xx)~the S5--S6 spec describes the complete-period fit as free of fractional-period leakage and the online accumulation (no cycle requested) as $O(n_v)$ memory; the online path is a plain window average without that property, and the phase fit falls back to it when it cannot be made (\cref{sec:welford});
+(xxi)~\texttt{cl\_growth} is not exactly $1$ for a saturated pure harmonic when the window quarters hold fractional periods ($1.02$ in the synthetic check); the spec's ``$\approx1.0$'' is a tolerance statement.
 \end{itemize}
 
 % =====================================================================================================
@@ -1066,6 +1301,9 @@ $\mathcal M=\mathrm{blockdiag}(\Mm,\Mm,0)$ exactly; at $\Re=45$ independently re
 \bibitem{arpack} R.~B.~Lehoucq, D.~C.~Sorensen, C.~Yang, \emph{ARPACK Users' Guide: Solution of Large-Scale Eigenvalue Problems with Implicitly Restarted Arnoldi Methods}, SIAM, 1998. \tbv
 \bibitem{chenpt} J.-H.~Chen, W.~G.~Pritchard, S.~J.~Tavener, \emph{Bifurcation for flow past a cylinder between parallel planes}, Journal of Fluid Mechanics 284, 1995. \tbv
 \bibitem{sahinowens} M.~Sahin, R.~G.~Owens, \emph{A numerical investigation of wall effects up to high blockage ratios on two-dimensional flow past a confined circular cylinder}, Physics of Fluids 16(5), 2004. \tbv
+\bibitem{duren} P.~Duren, \emph{Harmonic Mappings in the Plane}, Cambridge University Press, 2004 (Rad\'o--Kneser--Choquet theorem). \tbv
+\bibitem{eckartyoung} C.~Eckart, G.~Young, \emph{The approximation of one matrix by another of lower rank}, Psychometrika 1(3), 1936. \tbv
+\bibitem{rasmussen} C.~E.~Rasmussen, C.~K.~I.~Williams, \emph{Gaussian Processes for Machine Learning}, MIT Press, 2006. \tbv
 \bibitem{duffy} M.~G.~Duffy, \emph{Quadrature over a pyramid or cube of integrands with a singularity at a vertex}, SIAM Journal on Numerical Analysis 19(6), 1982. \tbv
 \end{thebibliography}
 

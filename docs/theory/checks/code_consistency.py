@@ -1,11 +1,13 @@
 """Consistency checks between the mathematics stated in docs/theory/theory.tex and the code: part 1 on the frozen
 prototype toy/, part 2 on the solver package src/ufe (isoparametric geometry, curved-cell operators, steady solver),
 part 3 on the S3 additions (Newton Jacobian, parametric sensitivities, linear stability), part 4 on the S4 additions
-(declarative case spec & tag registry, Ellipse curved geometry, stiffened harmonic-extension mesh morphing).
+(declarative case spec & tag registry, Ellipse curved geometry, stiffened harmonic-extension mesh morphing), part 5 on the S5
+additions (consistent P1 mass matrix, zero-crossing period detection, complete-period QoIs, phase-cycle harmonic fit, streaming
+statistics) and part 6 on the S6 additions (CylinderModel / uqkit contract, exact gradients, weighted POD, calibration wiring).
 
 Run (repository root):  unset PYTHONPATH; OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
     .venv/bin/python docs/theory/checks/code_consistency.py
-(about 1-2 min, most of it in part 3; prints one line per check).  Nothing in toy/ or src/ is modified; this script only imports them.
+(about 2-3 min, most of it in parts 3 and 6; prints one line per check).  Nothing in toy/ or src/ is modified; this script only imports them.
 """
 import os
 import sys
@@ -437,3 +439,190 @@ m_e4, q_e4 = make_mesh_with_quality(MeshConfig(level="level0", geometry={"R": 0.
 print(f"[S4 CaseSpec & morph] tags={cs4.tag_names}, geom_params={cs4.geometry_params}; "
       f"same connectivity={np.array_equal(m_e4.cells, tmpl4.cells)}, same template_id={m_e4.template_id == tmpl4.template_id}, "
       f"min_angle={q_e4.min_angle_deg:.2f} deg, min_det_ratio={q_e4.min_det_ratio:.3f}")
+
+# =====================================================================================================================
+# Part 5 (S5): consistent P1 mass matrix, period detection, complete-period QoIs, phase-cycle fit, streaming statistics.
+# =====================================================================================================================
+import scipy.linalg as sla  # noqa: E402
+
+from ufe.qoi import (  # noqa: E402
+    OnlineFieldStats, evaluate_phase_cycle, field_grid, fit_phase_cycle, lift_crossings, unsteady_qois,
+)
+
+# 26. consistent P1 mass matrix M1 on the level-0 mesh (operators ``ops`` of part 2)
+M1 = ops.M1
+M1d = M1.toarray()
+area_h = geo2.at(Lq5, w5).wdet.sum()
+xv, yv = mesh.points[:, 0], mesh.points[:, 1]
+int_x_exact = UDFG["L"] ** 2 * UDFG["H"] / 2 - np.pi * UDFG["R"] ** 2 * UDFG["cx"]
+print(f"[S5 M1] symmetric {abs(M1 - M1.T).max():.1e}; Cholesky ok, min eigenvalue/max diagonal "
+      f"{np.linalg.eigvalsh(M1d).min() / M1d.diagonal().max():.2e}; row sums vs lumped m1 {np.abs(M1d.sum(1) - ops.m1).max():.1e}; "
+      f"1^T M1 1 = {np.ones(ops.nv) @ M1 @ np.ones(ops.nv):.10f} (area of Omega_h {area_h:.10f}, exact {area_exact:.10f}); "
+      f"1^T M1 x - int x = {np.ones(ops.nv) @ M1 @ xv - int_x_exact:.1e}; lumped 1^T m1 x - int x = {ops.m1 @ xv - int_x_exact:.1e}")
+fgrid = field_grid(ops, "p1", "consistent")
+print(f"[S5 FieldGrid] n_nodes {fgrid.n_nodes} = nv {ops.nv}; weights is ops.M1: {fgrid.weights is ops.M1}; mesh_id equals mesh: "
+      f"{fgrid.mesh_id == mesh.mesh_id}; consistent vs lumped norm of the smooth field sin(pi x): "
+      f"{np.sqrt(np.sin(np.pi * xv) @ M1 @ np.sin(np.pi * xv)):.6f} vs {np.sqrt(ops.m1 @ np.sin(np.pi * xv) ** 2):.6f}")
+
+# 27. period detection and complete-period QoIs on a synthetic lift with a non-integer number of cycles in the window
+f0, Acl, mu_cl, psi = 0.37, 0.8, 0.11, 0.9           # frequency, amplitude, offset, phase of C_L = mu + A sin(2 pi f t + psi)
+dt5 = 2.0e-3
+t5 = np.arange(0.0, 10.0 + dt5 / 2, dt5)
+tmin5 = 2.3
+cl5 = mu_cl + Acl * np.sin(2 * np.pi * f0 * t5 + psi)
+cd5 = 1.4 + 0.03 * np.cos(2 * np.pi * 2 * f0 * t5 + 2 * psi - 0.4)
+dp5 = 2.0 + 0.2 * np.sin(2 * np.pi * f0 * t5 + psi)
+k_ex = np.arange(np.ceil(-psi / (2 * np.pi)), 60)
+tz_ex = (2 * np.pi * k_ex - psi) / (2 * np.pi * f0)  # exact upward crossings of C_L - mu
+tz_ex = tz_ex[(tz_ex >= tmin5) & (tz_ex <= t5[-1])]
+win5 = t5 >= tmin5
+raw_mean = cl5[win5].mean()
+tz1 = lift_crossings(t5, cl5, t_min=tmin5, refine=False)
+tz2 = lift_crossings(t5, cl5, t_min=tmin5, refine=True)
+n_ex = min(len(tz2), len(tz_ex))
+uq5 = unsteady_qois(t5, cd5, cl5, dp5, D=0.1, Ubar=0.2, t_min=tmin5)
+St_ex = 0.1 * f0 / 0.2
+print(f"[S5 period detection] window holds {(t5[-1] - tmin5) * f0:.3f} periods: raw window mean of C_L is off by {raw_mean - mu_cl:+.1e}; "
+      f"crossing error one pass {np.abs(tz1[:n_ex] - tz_ex[:n_ex]).max():.1e}, two passes {np.abs(tz2[:n_ex] - tz_ex[:n_ex]).max():.1e}")
+print(f"[S5 unsteady_qois] n_periods {uq5['n_periods']:.0f}; period err {abs(uq5['period'] - 1 / f0):.1e}; St err {abs(uq5['St'] - St_ex):.1e}; "
+      f"cl_mean err {abs(uq5['cl_mean'] - mu_cl):.1e}; cl_rms err {abs(uq5['cl_rms'] - Acl / np.sqrt(2)):.1e}; cl_amp err {abs(uq5['cl_amp'] - Acl):.1e}; "
+      f"cd_mean err {abs(uq5['cd_mean'] - 1.4):.1e}; cd_rms err {abs(uq5['cd_rms'] - 0.03 / np.sqrt(2)):.1e}; dp_mean err {abs(uq5['dp_mean'] - 2.0):.1e}; "
+      f"cl_growth {uq5['cl_growth']:.4f}")
+
+# 28. phase-locked harmonic fit on synthetic fields: S = c0 + sum_h a_h cos(2 pi h phi) + b_h sin(2 pi h phi), phi = phase from the lift crossing
+rngp = np.random.default_rng(5)
+nn5, nc5, H5, K5 = 40, 2, 4, 16
+c0s = rngp.standard_normal((nn5, nc5))
+ah = rngp.standard_normal((H5, nn5, nc5)) * np.array([1.0, 0.4, 0.1, 0.02])[:, None, None]
+bh = rngp.standard_normal((H5, nn5, nc5)) * np.array([1.0, 0.4, 0.1, 0.02])[:, None, None]
+snap_t5 = t5[win5][::5]
+phi5 = f0 * snap_t5 + psi / (2 * np.pi)
+S5 = np.broadcast_to(c0s, (len(snap_t5), nn5, nc5)).copy()
+for h in range(1, H5 + 1):
+    S5 += (np.cos(2 * np.pi * h * phi5)[:, None, None] * ah[h - 1] + np.sin(2 * np.pi * h * phi5)[:, None, None] * bh[h - 1])
+fit5 = fit_phase_cycle(t5, cl5, snap_t5, S5, K=K5, H=H5, t_min=tmin5)
+phk = np.arange(K5) / K5
+cyc_ex = np.broadcast_to(c0s, (K5, nn5, nc5)).copy()
+for h in range(1, H5 + 1):
+    cyc_ex += np.cos(2 * np.pi * h * phk)[:, None, None] * ah[h - 1] + np.sin(2 * np.pi * h * phk)[:, None, None] * bh[h - 1]
+rms_ex = np.sqrt(0.5 * np.sum(ah ** 2 + bh ** 2, axis=0))
+naive_mean = S5.mean(axis=0)
+print(f"[S5 phase fit] {fit5.n_periods} complete periods; |c0 - exact| {np.abs(fit5.mean - c0s).max():.1e} (naive window mean {np.abs(naive_mean - c0s).max():.1e}); "
+      f"|harmonics - (a - ib)| {np.abs(fit5.harmonics - (ah - 1j * bh)).max():.1e}; |cycle - exact| {np.abs(fit5.cycle - cyc_ex).max():.1e}; "
+      f"|evaluate_phase_cycle - cycle| {np.abs(evaluate_phase_cycle(fit5.mean, fit5.harmonics, phk) - fit5.cycle).max():.1e}; "
+      f"rms vs Parseval sqrt(sum |S_h|^2 / 2) {np.abs(fit5.rms - rms_ex).max():.1e}; relative LSQ residual {fit5.residual_rms:.1e}")
+
+# 29. streaming (Welford) statistics versus the batch formulas
+Xs = rngp.standard_normal((300, 7, 3)) + 2.0
+ons = OnlineFieldStats((7, 3))
+for x_ in Xs:
+    ons.update(x_)
+print(f"[S5 OnlineFieldStats] |mean - batch| {np.abs(ons.mean - Xs.mean(0)).max():.1e}; |rms - batch population std| {np.abs(ons.rms - Xs.std(0)).max():.1e}")
+
+# =====================================================================================================================
+# Part 6 (S6): ufe.uq.CylinderModel and the uqkit contract; exact gradients; weighted POD; calibration wiring.
+# =====================================================================================================================
+import dataclasses  # noqa: E402
+
+from uqkit.calibrate import ForwardMap, LogPosterior, NoiseModel  # noqa: E402
+from uqkit.calibrate.forward import InverseCrimeError, is_inverse_crime, synthetic_data  # noqa: E402
+from uqkit.core import Model, ParamSpace, Role  # noqa: E402
+from uqkit.core import Status as UQStatus  # noqa: E402
+from uqkit.reduce import FieldPCA  # noqa: E402
+
+from ufe.status import Status as UfeStatus  # noqa: E402
+from ufe.uq import CylinderModel, default_space  # noqa: E402
+
+t_part6 = time.time()
+# 30. Status contract (same names and integers on both sides) and the Model protocol
+same_status = {s.name: int(s) for s in UfeStatus} == {s.name: int(s) for s in UQStatus}
+SC6 = ["cd", "cl", "dp", "La"]
+m6 = CylinderModel(mode="steady", level="level0", mass="consistent", fields=("vel", "p", "omega"))
+fs_v = m6.field_specs["vel"]
+print(f"[S6 contract] ufe.Status == uqkit.Status (names and integers): {same_status}; isinstance(model, uqkit Model): {isinstance(m6, Model)}; "
+      f"space {m6.space.names}; scalars {m6.scalar_names}; fields {[(k, v.sample_shape) for k, v in m6.field_specs.items()]}")
+tm6 = template_mesh(MeshConfig(level="level0"))
+print(f"[S6 FieldSpec] weights is the consistent M1 of the template operators: "
+      f"{abs(fs_v.weights - cyl_setup(m6.base_config.replace(mesh={'geometry': {}})).ops.M1).max() == 0.0}; mesh_id equals template mesh_id: "
+      f"{fs_v.mesh_id == tm6.mesh_id}; template_id {m6._template_id}; lumped option gives a 1-D weight vector: "
+      f"{CylinderModel(mode='steady', fields=('p',), mass='lumped').field_specs['p'].is_diagonal}")
+mu6 = CylinderModel(mode="unsteady", level="level0")
+print(f"[S6 unsteady specs] vel_cycle sample shape {mu6.field_specs['vel_cycle'].sample_shape} (K = {mu6.base_config.outputs.cycle_phases} phases, nv = {tm6.nv}); "
+      f"vel_mean {mu6.field_specs['vel_mean'].sample_shape}; scalars {mu6.scalar_names}; gradient disabled: {mu6.gradient is None}")
+
+# 31. exact S3 gradients wired through the adapter versus central differences of the adapter (Newton solves, level 0)
+th6 = np.array([0.2, 1.0e-3, 0.05])
+g6 = m6.gradient(th6)
+rel6 = {k: 0.0 for k in SC6}
+fd6 = {}
+for j, (nm_, h_) in enumerate(zip(m6.space.names, (1e-4 * th6[0], 1e-4 * th6[1], 1e-3))):
+    tp, tm_ = th6.copy(), th6.copy()
+    tp[j] += h_
+    tm_[j] -= h_
+    rp, rm = m6.evaluate(tp), m6.evaluate(tm_)
+    assert rp.ok and rm.ok
+    for k in SC6:
+        fd6.setdefault(k, np.zeros(3))[j] = (rp.scalars[k] - rm.scalars[k]) / (2 * h_)
+    for k in ("vel", "p", "omega"):
+        fd6.setdefault(k, np.zeros((*m6.field_specs[k].sample_shape, 3)))[..., j] = (rp.fields[k] - rm.fields[k]) / (2 * h_)
+sc_err = {k: np.abs(g6[k] - fd6[k]).max() / np.abs(fd6[k]).max() for k in SC6}
+fl_err = {k: np.sqrt(sum(float(m6.field_specs[k].inner(g6[k][..., j] - fd6[k][..., j], g6[k][..., j] - fd6[k][..., j]))
+                         for j in range(3)) / sum(float(m6.field_specs[k].inner(fd6[k][..., j], fd6[k][..., j])) for j in range(3)))
+          for k in ("vel", "p", "omega")}
+print("[S6 gradient vs central FD of evaluate] scalars (max rel. over parameters): " + ", ".join(f"{k} {v:.1e}" for k, v in sc_err.items())
+      + "; fields (W-norm rel.): " + ", ".join(f"{k} {v:.1e}" for k, v in fl_err.items()))
+
+# 32. calibration wiring: ForwardMap uses the analytic Jacobian only for physics parameters; z-space gradient of the posterior
+cal6 = ParamSpace(tuple(dataclasses.replace(p, role=Role.CALIBRATE) for p in m6.space.params))
+mcal = CylinderModel(mode="steady", level="level0", space=cal6, fields=())
+fwd6 = ForwardMap(mcal, output=tuple(SC6))
+J6 = fwd6.jacobian(th6)
+print(f"[S6 ForwardMap] has_analytic_jacobian {fwd6.has_analytic_jacobian}; |J - stack of model.gradient| = "
+      f"{np.abs(J6 - np.vstack([mcal.gradient(th6)[k] for k in SC6])).max():.1e}")
+mgeo = CylinderModel(mode="steady", space=default_space("steady", include_geometry=("R", "cy")), fields=())
+print(f"[S6 geometry parameters] model.gradient is None: {mgeo.gradient is None}; ForwardMap.has_analytic_jacobian "
+      f"{ForwardMap(mgeo, space=ParamSpace(tuple(dataclasses.replace(p, role=Role.CALIBRATE) for p in mgeo.space.params)), output=tuple(SC6)).has_analytic_jacobian}")
+y_obs6 = np.array([5.58, 0.0104, 0.117, 0.084]) * (1 + 0.01 * np.array([1.0, -1.0, 0.5, -0.5]))
+lp6 = LogPosterior(fwd6, y_obs6, NoiseModel.diagonal(0.01 * np.maximum(np.abs(y_obs6), 0.02)))
+z6 = np.array([[0.1, -0.2, 0.3]])
+g_an = lp6.grad_z(z6)[0]
+g_fd = np.array([(lp6.logpdf_z(z6 + 1e-4 * e)[0] - lp6.logpdf_z(z6 - 1e-4 * e)[0]) / 2e-4 for e in np.eye(3)])
+print(f"[S6 LogPosterior.grad_z] analytic (chain rule d theta/dz and model.gradient) vs central FD of logpdf_z: "
+      f"max rel diff {np.abs(g_an - g_fd).max() / np.abs(g_fd).max():.1e} (gradient magnitude {np.abs(g_fd).max():.2e})")
+
+# 33. non-inverse-crime guard: level 0 against level 1 differ in mesh and fidelity; the same model twice is an inverse crime
+m6_l1 = CylinderModel(mode="steady", level="level1", space=cal6, fields=())
+f_l0, f_l1 = ForwardMap(mcal, output=tuple(SC6)), ForwardMap(m6_l1, output=tuple(SC6))
+try:
+    synthetic_data(f_l0, th6, NoiseModel.diagonal(np.full(4, 1e-3)), np.random.default_rng(0), inversion=f_l0)
+    raised = False
+except InverseCrimeError:
+    raised = True
+print(f"[S6 inverse crime] level0 vs level0: {is_inverse_crime(f_l0, ForwardMap(CylinderModel(mode='steady', level='level0', space=cal6, fields=()), output=tuple(SC6)))}; "
+      f"level0 vs level1: {is_inverse_crime(f_l0, f_l1)} (fidelity {mcal.fidelity} vs {m6_l1.fidelity}); synthetic_data refuses the same model: {raised}")
+
+# 34. weighted POD in the consistent M1 norm: W-orthonormal modes, Eckart-Young tail equals the training error (independent dense SVD)
+rng6 = np.random.default_rng(11)
+nsn = 24
+Xp = np.zeros((nsn, ops.nv, 1))
+for i in range(nsn):
+    a_ = rng6.uniform(0.5, 2.0, 4)
+    Xp[i, :, 0] = a_[0] * np.sin(np.pi * xv) * np.cos(2 * np.pi * yv / UDFG["H"]) + a_[1] * np.exp(-((xv - 0.6 - 0.2 * a_[2]) ** 2 + (yv - 0.2) ** 2) / 0.02) \
+        + a_[3] * xv * (UDFG["L"] - xv) * yv * (UDFG["H"] - yv)
+spec6 = m6.field_specs["omega"]
+r6 = 5
+pca6 = FieldPCA().fit(Xp, spec6, rank=r6)
+Lw = np.linalg.cholesky(M1d)                      # M1 = L L^T, so x^T M1 x = |L^T x|^2
+Zs = (Xp[:, :, 0] - Xp[:, :, 0].mean(0)) @ Lw
+sv = np.linalg.svd(Zs, compute_uv=False)
+Xr = pca6.reconstruct(Xp)
+tr_err = np.sqrt(float(np.sum(spec6.inner(Xp - Xr, Xp - Xr))))
+Phi6 = np.asarray(pca6.modes)[:r6].reshape(r6, -1) if np.asarray(pca6.modes).ndim > 1 else None
+gram = Phi6 @ M1d @ Phi6.T if Phi6 is not None else np.eye(r6)
+Pe = np.linalg.svd(Xp[:, :, 0] - Xp[:, :, 0].mean(0), full_matrices=False)[2][:r6]
+Xe = Xp[:, :, 0].mean(0) + (Xp[:, :, 0] - Xp[:, :, 0].mean(0)) @ Pe.T @ Pe
+eu_err = np.sqrt(float(np.sum(spec6.inner((Xp[:, :, 0] - Xe)[:, :, None], (Xp[:, :, 0] - Xe)[:, :, None]))))
+print(f"[S6 weighted POD, M1 norm, rank {r6}] modes W-orthonormal |Phi^T M1 Phi - I| {np.abs(gram - np.eye(r6)).max():.1e}; training error {tr_err:.6e} vs "
+      f"Eckart-Young tail sqrt(sum_(k>r) s_k^2) of the independent SVD of Xc L {np.sqrt(np.sum(sv[r6:] ** 2)):.6e}; reported tail_bound {pca6.tail_bound:.6e}; "
+      f"Euclidean-SVD basis of the same rank has W-error {eu_err:.6e} (>= optimum)")
+print(f"[S6 part 6 wall time] {time.time() - t_part6:.0f} s")

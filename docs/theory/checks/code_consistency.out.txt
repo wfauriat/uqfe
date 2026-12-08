@@ -11,14 +11,14 @@
 [K] max |K 1| (constants in the kernel) = 3.5e-15
 [ipcs, Re=100 level 0, t=0.30] max|p| on outflow vertices = 0.0e+00; weighted ||D u|| = 3.91e-05 vs ||grad u|| = 15.82
 [ipcs] max |u_x| on outflow midpoints (velocity is free there) = 1.10
-[collapsed rule, degree 8, 25 points] max error on degree-8 monomials: 4.16e-17
+[collapsed rule, degree 8, 25 points] max error on degree-8 monomials: 4.51e-17
 [collapsed rule, degree 9, 25 points] max error on degree-9 monomials: 3.47e-17
 [ufe level0] 2939 cells, nv=1568, ne=4507, nd=6075; 77 cylinder edges, 77 curved cells
 [iso edge nodes] max | |X_e - x_c| - R | = 2.1e-17; equidistant from the edge ends to 5.9e-17 (arc midpoint); max shift from the chord midpoint (sagitta) 5.69e-05
 [iso Jacobian] max rel |J - finite difference of x(xi)| over 20 curved cells x 7 points: 2.2e-08; min det J = 1.24e-05; affine cells: J constant per cell 0.0e+00
 [iso Jacobian] variation of det J inside curved cells: max (max-min)/mean = 3.53e-02
 [area] straight 0.8941548983 (err 8.88e-06), isoparametric 0.8941460191 (err 7.73e-10), exact 0.8941460184
-[inverse map] max |xi_Newton - xi| at 50 random points of curved cells: 4.5e-14
+[inverse map] max |xi_Newton - xi| at 50 random points of curved cells: 4.2e-14
 [ufe G vs -D^T, curved] max|G + D^T| on interior rows 4.9e-17; on boundary rows 1.7e-02
 [quadrature on curved cells] degree-5 vs degree-8 rule, max rel. difference on curved-cell rows: D 2.4e-14, M 1.3e-14, K 6.4e-09
 [do-nothing] max |(D_x^T 1)_i| interior rows 1.1e-16; sum over all outflow rows 0.410000 (= int_out n_x ds = H = 0.41); free outflow rows: min |.| 1.4e-02 > 0, so the constant pressure is not in the kernel of the free rows
@@ -33,17 +33,33 @@
 [S3 dR_dnu] rel |dR_dnu - central FD in nu| = 1.4e-13; pressure rows 0.0e+00
 [S3 scale invariance, gamma=5] momentum rows R(gu, g^2p; g nu) vs g^2 R: 1.9e-16; continuity vs g R: 1.9e-16; J_uu(g) vs g J_uu: 3.0e-16; pressure columns / continuity rows unchanged: 0.0e+00
 [S3 Newton 2D-1] stages 'newton', 4 iterations, |R_F| history 1.7e-03, 4.0e-04, 2.5e-05, 9.5e-08, 1.0e-12; orders 1.92, 2.03, 2.05; reference |R_F(x_lift)| = 2.56e-02 (stop at 1e-10 x this + 1e-13)
-[S3 Newton vs Picard] Picard 22 iterations (final |R_F| 3.2e-14); max|U_N - U_P|/max|U_P| = 3.2e-10; relative QoI differences cd 4.2e-11, cl 7.4e-08, dp 4.7e-11; force magnitude |F| = 1.116e-02, |F_L| = 2.08e-05; wall 1.6 s vs 7.0 s (indicative)
-[S3 force derivative] |dF/dnu (Jacobian rows) - FD of forces_at along (dx, dnu)| / |dF| = 1.3e-13; boundary values of dx/dUbar = g_B/Ubar: 4.4e-16
+[S3 Newton vs Picard] Picard 22 iterations (final |R_F| 3.2e-14); max|U_N - U_P|/max|U_P| = 3.2e-10; relative QoI differences cd 4.2e-11, cl 7.4e-08, dp 4.7e-11; force magnitude |F| = 1.116e-02, |F_L| = 2.08e-05; wall 1.2 s vs 5.9 s (indicative)
+[S3 force derivative] |dF/dnu (Jacobian rows) - FD of forces_at along (dx, dnu)| / |dF| = 1.9e-14; boundary values of dx/dUbar = g_B/Ubar: 4.4e-16
 [S3 sensitivity cost] factorisations 1 (J at the converged state), back-solves 3 for 3 parameters
 [S3 identity nu d/dnu + Ubar d/dUbar] relative residual (w.r.t. |nu dq/dnu|): cd 1.5e-10, cl 3.2e-08, La 1.8e-09, dp 3.5e-10
-[S3 sensitivities vs FD of Newton solves] relative differences: nu: cd 5e-10 cl 2e-08 dp 2e-10 La 1e-09; Ubar: cd 9e-09 cl 3e-08 dp 3e-11 La 5e-09; tilt: cd 6e-10 cl 3e-10 dp 6e-10 La 9e-10
+[S3 sensitivities vs FD of Newton solves] relative differences: nu: cd 5e-10 cl 2e-08 dp 2e-10 La 1e-09; Ubar: cd 9e-09 cl 3e-08 dp 2e-11 La 5e-09; tilt: cd 6e-10 cl 3e-10 dp 8e-10 La 9e-10
 [S3 sensitivities, Re = 20, level 0] dcd_dnu 2939.6, dcl_dnu 48.021, ddp_dnu 31.179, dLa_dnu -117.86, dcd_dUbar -14.698, dcl_dUbar -0.2401, ddp_dUbar 1.018, dLa_dUbar 0.58932, dcd_dtilt -0.11373, dcl_dtilt -0.87293, ddp_dtilt -0.0035223, dLa_dtilt -0.0024773
 [S3 mass_matrix] |M_uu - blockdiag(M2, M2)| = 0.0e+00; pressure rows/cols nnz 0; symmetric 0.0e+00; free unknowns 12964 = 11396 velocity + 1568 pressure: rank(M_FF) = 11396; finite eigenvalues on divergence-free velocities: 11396 - 1568 = 9828; infinite: 2 x 1568 (index 2), mapped to mu = 0 by shift-invert
-[S3 eigenpairs, Re = 45, shifts 0, i w_g, 2i w_g (w_g = 3.393)] lambda = -0.06973+3.33596i, -0.44604+0.00000i, -0.60645+0.00000i, -0.62730+0.00000i; residuals (independent) max 3.5e-14 (code: 3.5e-14); conjugate pairs max 3.5e-14; |D v_u| / |v_u| max 1.0e-17; stable = True; 8.1 s
-[S3 eigenvalue scale invariance, Re = 45] lambda(Ubar=1) = -0.348647+16.679789j, 5 lambda(Ubar=0.2) = -0.348647+16.679789j, relative difference 7.4e-11; single-shift vs three-shift leading eigenvalue 3.2e-15
+[S3 eigenpairs, Re = 45, shifts 0, i w_g, 2i w_g (w_g = 3.393)] lambda = -0.06973+3.33596i, -0.44604+0.00000i, -0.60645+0.00000i, -0.62730+0.00000i; residuals (independent) max 3.7e-14 (code: 3.7e-14); conjugate pairs max 3.7e-14; |D v_u| / |v_u| max 1.5e-17; stable = True; 7.3 s
+[S3 eigenvalue scale invariance, Re = 45] lambda(Ubar=1) = -0.348647+16.679789j, 5 lambda(Ubar=0.2) = -0.348647+16.679789j, relative difference 7.4e-11; single-shift vs three-shift leading eigenvalue 5.8e-17
 [S3 Re = 100, steady branch] stages 'newton', final |R_F| 8.3e-16; lambda_1 = 0.5395+3.4282j (stable = False); C_D = 2.9405 on the unstable branch (9 Newton iterations)
-[S3 part 3 wall time] 41 s
+[S3 part 3 wall time] 38 s
 [S4 Ellipse] max |project(chord_mid) - arc_mid| = 5.6e-17; max distance(projected) = 4.5e-17
-[S4 HarmonicMorpher] l0=0.05000, d_min=0.00204; |d(0)|=0.0e+00; translation err=1.8e-16; uniform-kappa affine err=8.3e-17
+[S4 HarmonicMorpher] l0=0.05000, d_min=0.00204; |d(0)|=0.0e+00; translation err=1.6e-16; uniform-kappa affine err=8.3e-17
 [S4 CaseSpec & morph] tags=('cylinder', 'inflow', 'outflow', 'wall'), geom_params=('cx', 'cy', 'R', 'aspect', 'angle', 'H', 'L'); same connectivity=True, same template_id=True, min_angle=24.82 deg, min_det_ratio=0.686
+[S5 M1] symmetric 0.0e+00; Cholesky ok, min eigenvalue/max diagonal 1.70e-03; row sums vs lumped m1 1.3e-18; 1^T M1 1 = 0.8941460191 (area of Omega_h 0.8941460191, exact 0.8941460184); 1^T M1 x - int x = 3.3e-11; lumped 1^T m1 x - int x = 3.3e-11
+[S5 FieldGrid] n_nodes 1568 = nv 1568; weights is ops.M1: True; mesh_id equals mesh: True; consistent vs lumped norm of the smooth field sin(pi x): 0.645431 vs 0.646064
+[S5 period detection] window holds 2.849 periods: raw window mean of C_L is off by +2.0e-02; crossing error one pass 1.1e-02, two passes 6.9e-10
+[S5 unsteady_qois] n_periods 2; period err 3.7e-10; St err 2.5e-11; cl_mean err 1.3e-13; cl_rms err 4.7e-10; cl_amp err 1.9e-12; cd_mean err 1.1e-11; cd_rms err 8.6e-13; dp_mean err 3.2e-14; cl_growth 1.0199
+[S5 phase fit] 2 complete periods; |c0 - exact| 4.1e-10 (naive window mean 1.1e-01); |harmonics - (a - ib)| 1.1e-09; |cycle - exact| 2.8e-09; |evaluate_phase_cycle - cycle| 1.3e-15; rms vs Parseval sqrt(sum |S_h|^2 / 2) 3.6e-07; relative LSQ residual 9.9e-10
+[S5 OnlineFieldStats] |mean - batch| 4.0e-15; |rms - batch population std| 6.7e-16
+[S6 contract] ufe.Status == uqkit.Status (names and integers): True; isinstance(model, uqkit Model): True; space ['Ubar', 'nu', 'tilt']; scalars ['cd', 'cl', 'dp', 'La']; fields [('vel', (1568, 2)), ('p', (1568, 1)), ('omega', (1568, 1))]
+[S6 FieldSpec] weights is the consistent M1 of the template operators: True; mesh_id equals template mesh_id: True; template_id 9306e9c65c08df00; lumped option gives a 1-D weight vector: True
+[S6 unsteady specs] vel_cycle sample shape (16, 1568, 2) (K = 16 phases, nv = 1568); vel_mean (1568, 2); scalars ['St', 'period', 'cd_mean', 'cd_rms', 'cd_amp', 'cl_mean', 'cl_rms', 'cl_amp', 'dp_mean', 'cl_growth']; gradient disabled: True
+[S6 gradient vs central FD of evaluate] scalars (max rel. over parameters): cd 1.4e-09, cl 2.7e-07, dp 2.2e-09, La 1.7e-08; fields (W-norm rel.): vel 9.9e-09, p 1.8e-09, omega 1.1e-08
+[S6 ForwardMap] has_analytic_jacobian True; |J - stack of model.gradient| = 0.0e+00
+[S6 geometry parameters] model.gradient is None: True; ForwardMap.has_analytic_jacobian False
+[S6 LogPosterior.grad_z] analytic (chain rule d theta/dz and model.gradient) vs central FD of logpdf_z: max rel diff 1.4e-08 (gradient magnitude 3.05e+05)
+[S6 inverse crime] level0 vs level0: True; level0 vs level1: False (fidelity 0 vs 1); synthetic_data refuses the same model: True
+[S6 weighted POD, M1 norm, rank 5] modes W-orthonormal |Phi^T M1 Phi - I| 1.3e-15; training error 3.564102e-02 vs Eckart-Young tail sqrt(sum_(k>r) s_k^2) of the independent SVD of Xc L 3.564102e-02; reported tail_bound 3.564102e-02; Euclidean-SVD basis of the same rank has W-error 3.567521e-02 (>= optimum)
+[S6 part 6 wall time] 37 s
