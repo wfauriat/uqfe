@@ -825,11 +825,15 @@ class CampaignTab(QWidget):
             fails_txt = (
                 (", failures: " + ", ".join(f"{k}={v}" for k, v in res.failures.items())) if res.failures else ""
             )
+            run_txt = (
+                f"{res.n_computed} new, {res.n_existing} resumed"
+                if res.n_existing > 0 else f"{res.n_computed} new"
+            )
             self.strip.set_status(
                 "DONE", "ok" if not res.failures else "warn",
-                f"{res.n_ok}/{res.n_rows} OK in {res.wall:.1f} s{fails_txt}",
+                f"{res.n_ok}/{res.n_rows} OK ({run_txt}) in {res.wall:.1f} s{fails_txt}",
             )
-            self.log.emit(f"campaign done: {res.n_ok}/{res.n_rows} OK in {res.wall:.1f} s "
+            self.log.emit(f"campaign done: {res.n_ok}/{res.n_rows} OK ({run_txt}) in {res.wall:.1f} s "
                           f"(hash {res.config_hash[:16]}){fails_txt}")
             try:
                 ds, _ = bs.load_store(res.store_path)

@@ -225,7 +225,10 @@ class SurrogateTab(QWidget):
         self.gp_noise.addItem("0 (interpolating)", "0")
         self.gp_noise.addItem("learn", "learn")
         self.gp_shared = QCheckBox("shared kernel")
-        self.gp_shared.setChecked(True)
+        self.gp_shared.setChecked(False)
+        self.gp_shared.setToolTip(
+            "Off (default): independent GP per output. On: pools one kernel and amplitude across outputs."
+        )
         self.gp_restarts = QSpinBox()
         self.gp_restarts.setRange(1, 20)
         self.gp_restarts.setValue(2)
@@ -817,10 +820,14 @@ class SurrogateTab(QWidget):
             self._draw_parity(None)
             return
         fail_str = ", ".join(f"{k}={v}" for k, v in fit.failures.items()) if fit.failures else "none"
-        self.fit_meta_lbl.setText(
+        c = plot_colors()
+        txt = (
             f"hash {fit.config_hash} | {fit.n_used}/{fit.n_total} rows (dropped {fit.n_dropped}: {fail_str}) | "
             f"wall {fit.wall:.2f} s"
         )
+        if fit.warnings:
+            txt += f"<br><span style='color:{c['warn']}'>Warning: {'; '.join(fit.warnings)}</span>"
+        self.fit_meta_lbl.setText(txt)
         rows = []
         colors: dict[tuple[int, int], str] = {}
         for i, name in enumerate(fit.outputs):

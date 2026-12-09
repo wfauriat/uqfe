@@ -596,6 +596,8 @@ class StudyResult:
     n_ok: int
     failures: dict[str, int]
     wall: float
+    n_existing: int = 0
+    n_computed: int = 0
 
 
 def _run_study_job(payload: dict[str, Any], emit) -> StudyResult:  # pragma: no cover - child process
@@ -615,8 +617,9 @@ def _run_study_job(payload: dict[str, Any], emit) -> StudyResult:  # pragma: no 
 
     study = Study(model, design, store_path, seed=seed, chunk_size=chunk_size,
                   space=study_space, fixed=study_fixed)
-    emit({"stage": "setup", "child_pid": os.getpid(), "n": n, "store": store_path,
-          "config_hash": study.config_hash})
+    n_existing = int(study.store.n_rows) if study.store.exists() else 0
+    emit({"stage": "setup", "child_pid": os.getpid(), "n": n, "n_existing": n_existing,
+          "store": store_path, "config_hash": study.config_hash})
 
     last_emit = [0.0]
 
@@ -655,6 +658,8 @@ def _run_study_job(payload: dict[str, Any], emit) -> StudyResult:  # pragma: no 
         n_ok=int(ds.valid().sum()),
         failures=ds.failures(),
         wall=float(time.perf_counter() - t0),
+        n_existing=n_existing,
+        n_computed=max(0, int(ds.n) - n_existing),
     )
 
 

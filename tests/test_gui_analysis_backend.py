@@ -160,3 +160,46 @@ def test_fit_scalar_job_in_child_process(tmp_path):
     job.wait(timeout=30)
     assert job.state == "done", job.error
     assert job.result.cv_metrics["y"]["q2"] > 0.5
+
+
+def test_multi_output_scale_disparity_cv_matches_slice_model():
+    """On a 2-output dataset with 100x scale disparity, CV and slice-explorer sigma come from the same model."""
+    from uqkit.core import Dataset, Param, ParamSpace, Result, Uniform
+
+    space = ParamSpace((Param("x1", Uniform(0.0, 1.0), nominal=0.5),
+                        Param("x2", Uniform(0.0, 1.0), nominal=0.5)))
+    rng = np.random.default_rng(42)
+    U = rng.random((48, 2))
+    theta = space.from_unit(U)
+    y_small = np.sin(2.5 * U[:, 0]) + 0.4 * np.cos(2.0 * U[:, 1])
+    y_big = 100.0 * (np.cos(2.0 * U[:, 0]) + 0.5 * U[:, 1] ** 2)
+    ds = Dataset(space, ["small", "big"], {})
+    rows_res = [
+        Result(scalars={"small": float(a), "big": float(b)})
+        for a, b in zip(y_small, y_big, strict=True)
+    ]
+    ds.append(theta, rows_res, U=U)
+
+    # 1. Default shared_kernel=False: independent GP per output -> sigma ratio ~100x in both CV and slice explorer
+    fit_ind = ba.fit_scalar_surrogate(
+        ds, {"kind": "gp", "kernel": "matern52", "n_restarts": 1, "k": 5, "outputs": ["small", "big"], "seed": 0}
+    )
+    assert not fit_ind.warnings
+    cv_std_small = float(np.median(fit_ind.cv_parity["small"]["y_std"]))
+    cv_std_big = float(np.median(fit_ind.cv_parity["big"]["y_std"]))
+    sl_ind = ba.predict_point_and_slices(fit_ind, np.array([0.37, 0.63]), output_index=0, n_grid=15)
+    assert 20.0 < (cv_std_big / cv_std_small) < 500.0
+    assert 20.0 < (sl_ind["point_std"]["big"] / sl_ind["point_std"]["small"]) < 500.0
+    assert fit_ind.cv_metrics["small"]["coverage"] >= 0.6
+    assert fit_ind.cv_metrics["big"]["coverage"] >= 0.6
+
+    # 2. shared_kernel=True: emits >10x scale warning, and CV & slice explorer both see the SAME pooled sigma
+    fit_sh = ba.fit_scalar_surrogate(
+        ds,
+        {"kind": "gp", "kernel": "matern52", "shared_kernel": True, "n_restarts": 1, "k": 5,
+         "outputs": ["small", "big"], "seed": 0},
+    )
+    assert any("shared_kernel=True" in w for w in fit_sh.warnings)
+    assert np.allclose(fit_sh.cv_parity["small"]["y_std"], fit_sh.cv_parity["big"]["y_std"], rtol=1e-12)
+    sl_sh = ba.predict_point_and_slices(fit_sh, np.array([0.37, 0.63]), output_index=0, n_grid=15)
+    assert np.isclose(sl_sh["point_std"]["small"], sl_sh["point_std"]["big"], rtol=1e-12)

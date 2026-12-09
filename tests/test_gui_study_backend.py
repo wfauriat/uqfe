@@ -95,6 +95,7 @@ def test_study_job_ishigami(tmp_path):
     assert job.state == "done", job.error
     res = job.result
     assert res.n_rows == 512 and res.n_ok == 512 and res.failures == {}
+    assert res.n_existing == 0 and res.n_computed == 512
 
     prog = [e["done"] for e in events if e.get("stage") == "progress"]
     assert prog and prog[-1] == 512
@@ -105,6 +106,7 @@ def test_study_job_ishigami(tmp_path):
     job2 = bs.StudyJob(payload2).start()
     job2.wait(timeout=60)
     assert job2.state == "done", job2.error
+    assert job2.result.n_existing == 512 and job2.result.n_computed == 88
     ds, _ = bs.load_store(store_dir)
     assert ds.n == 600 and int(ds.valid().sum()) == 600
 

@@ -6,7 +6,7 @@ import json
 import math
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +17,7 @@ from uqkit.design import morris_effects
 from uqkit.reduce import FieldPCA
 from uqkit.sensitivity import field_sobol, hsic, morris, pce_sobol, sobol
 from uqkit.surrogate import FieldSurrogate, GaussianProcess, PolynomialChaos
-from uqkit.validation import kfold, loo
+from uqkit.validation import CVResult, kfold, loo
 
 from ufe_gui import backend_study as bs
 from ufe_gui.backend import FieldView, ProcessJob
@@ -119,7 +119,7 @@ class _ScalarFactory:
             return GaussianProcess(
                 kernel=kernel,
                 noise_variance=noise_var,
-                shared_kernel=bool(cfg.get("shared_kernel", True)),
+                shared_kernel=bool(cfg.get("shared_kernel", False)),
                 n_restarts=int(cfg.get("n_restarts", 3)),
                 seed=int(cfg.get("seed", 0)),
             )
@@ -161,6 +161,7 @@ class ScalarFitResult:
     Y_train: np.ndarray
     wall: float
     regime_label: str = "all"
+    warnings: list[str] = field(default_factory=list)
 
     @property
     def space(self) -> ParamSpace:
@@ -168,7 +169,7 @@ class ScalarFitResult:
 
 
 def fit_scalar_surrogate(ds: Dataset, cfg: dict[str, Any], regime_label: str = "all") -> ScalarFitResult:
-    """Fit a GP or PCE scalar surrogate on valid rows of ``ds`` and run k-fold or LOO CV."""
+    """Fit a GP or PCE scalar surrogate on valid rows of ``ds`` and run k-fold or LOO CV on the same model."""
     t0 = time.perf_counter()
     outputs = list(cfg.get("outputs") or ds.scalar_names)
     if not outputs:
@@ -176,19 +177,34 @@ def fit_scalar_surrogate(ds: Dataset, cfg: dict[str, Any], regime_label: str = "
     U, Y, n_used, n_total, failures = _valid_scalar_matrix(ds, outputs)
     factory = _make_scalar_factory(cfg, ds.space)
 
+    warn_msgs: list[str] = []
+    if str(cfg.get("kind", "gp")).lower() == "gp" and bool(cfg.get("shared_kernel", False)) and len(outputs) > 1:
+        stds = np.std(Y, axis=0)
+        pos = stds[stds > 0]
+        if len(pos) > 1:
+            ratio = float(pos.max() / pos.min())
+            if ratio > 10.0:
+                warn_msgs.append(
+                    f"shared_kernel=True pools one amplitude across outputs whose scales differ by {ratio:.1f}x; "
+                    "smaller outputs will have inflated predictive std (use shared_kernel=False)"
+                )
+
     cv_method = str(cfg.get("cv_method", "kfold")).lower()
     k = int(cfg.get("k", 5))
     cv_seed = int(cfg.get("cv_seed", 0))
 
+    # Cross-validate the exact same multi-output model that is fitted below
+    if cv_method == "loo":
+        cv = loo(factory, U, Y)
+    else:
+        cv = kfold(factory, U, Y, k=min(k, n_used), seed=cv_seed)
+
     cv_metrics: dict[str, dict[str, Any]] = {}
     cv_parity: dict[str, dict[str, np.ndarray]] = {}
     for j, name in enumerate(outputs):
-        yj = Y[:, [j]]
-        if cv_method == "loo":
-            cv = loo(factory, U, yj)
-        else:
-            cv = kfold(factory, U, yj, k=min(k, n_used), seed=cv_seed)
-        met = cv.metrics()
+        sub_std = None if cv.y_std is None else cv.y_std[:, [j]]
+        sub_cv = CVResult(cv.y_true[:, [j]], cv.y_pred[:, [j]], sub_std, cv.index, cv.fold)
+        met = sub_cv.metrics()
         q2_v = float(met["q2"])
         nrmse_v = float(met["nrmse"])
         cov_v = float(met.get("coverage", float("nan")))
@@ -199,9 +215,9 @@ def fit_scalar_surrogate(ds: Dataset, cfg: dict[str, Any], regime_label: str = "
             "light": q2_traffic_light(q2_v),
         }
         cv_parity[name] = {
-            "y_true": np.asarray(cv.y_true[:, 0], dtype=float),
-            "y_pred": np.asarray(cv.y_pred[:, 0], dtype=float),
-            "y_std": (np.asarray(cv.y_std[:, 0], dtype=float)
+            "y_true": np.asarray(cv.y_true[:, j], dtype=float),
+            "y_pred": np.asarray(cv.y_pred[:, j], dtype=float),
+            "y_std": (np.asarray(cv.y_std[:, j], dtype=float)
                       if cv.y_std is not None else np.full(n_used, np.nan)),
             "fold": np.asarray(cv.fold, dtype=int),
         }
@@ -225,6 +241,7 @@ def fit_scalar_surrogate(ds: Dataset, cfg: dict[str, Any], regime_label: str = "
         Y_train=Y,
         wall=float(time.perf_counter() - t0),
         regime_label=regime_label,
+        warnings=warn_msgs,
     )
 
 

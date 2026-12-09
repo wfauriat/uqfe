@@ -123,6 +123,20 @@ Slowest 15 durations:
 
 ## 5. Findings
 
+* **Pooled amplitude for `GaussianProcess(shared_kernel=True)` (not changed in `uqkit`)**: Per `uqkit` D18, when
+  `shared_kernel=True` is used on multi-output `Y (n, m)`, `uqkit` standardises the outputs by a single *pooled* RMS
+  and fits one shared signal amplitude across all outputs. Consequently, every output receives the **same** absolute
+  predictive standard deviation `σ` regardless of output scale. On the 32-run steady `level0` campaign (`cd ~ 4–10`,
+  `cl ~ ±0.3`, `dp ~ 0.04–0.24`, `La ~ 0.02–0.14`), this made `σ` for `dp` ~75× too large, `La` ~25× too large, and
+  `cd` ~0.5× too small. Minimal reproduction:
+  ```python
+  gp = GaussianProcess(kernel="matern52", shared_kernel=True).fit(U, np.column_stack([y_small, 100 * y_big]))
+  _, sd = gp.predict(U_test, return_std=True)
+  assert np.allclose(sd[:, 0], sd[:, 1])  # identical absolute sigma for 100x different scales
+  ```
+  Mitigation in `ufe_gui` (without changing `uqkit`): Tab 4 and `backend_analysis.py` default to `shared_kernel=False`
+  (independent GP per output), warn whenever `shared_kernel=True` is chosen on outputs whose scales differ by > 10×,
+  and run CV on the exact same multi-output model that is fitted.
 * **Pickling `FieldSurrogate` across `ProcessJob`**: `uqkit.surrogate.FieldSurrogate` stores `self.factory = surrogate_factory`
   on the fitted instance. Passing a `lambda` as `surrogate_factory` causes `multiprocessing.Queue` to fail silently in
   its feeder thread when returning a fitted `FieldSurrogate` from a spawned child. Resolved in `backend_analysis.py` by
