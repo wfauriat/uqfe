@@ -326,6 +326,10 @@ class CylinderModel:
             updates["outputs"] = {"sensitivities": sensitivities}
         return self.base_config.replace(**updates) if updates else self.base_config
 
+    def run_config(self, theta: np.ndarray) -> RunConfig:
+        """Build the solver :class:`~ufe.config.RunConfig` corresponding to physical parameters ``theta``."""
+        return self._config_for(theta)
+
     def evaluate(self, theta: np.ndarray) -> Result:
         cfg = self._config_for(theta)
         res = run(cfg, out_dir=self.out_dir)

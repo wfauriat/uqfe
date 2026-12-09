@@ -130,11 +130,13 @@ class Study:
         assert plan is not None
         return plan
 
-    def run(self, executor: Executor, n: int, compact: bool = True) -> Dataset:
+    def run(self, executor: Executor, n: int, compact: bool = True,
+            progress=None) -> Dataset:
         """Ensure the store holds at least ``n`` rows; return the full dataset.
 
         Only the rows missing from the store are evaluated.  With ``compact`` the segments are
-        merged at the end so the returned dataset is memory-mapped.
+        merged at the end so the returned dataset is memory-mapped.  If ``progress`` is given,
+        ``progress(done, n)`` is called after each appended chunk.
         """
         if n < 0:
             raise ValueError("n must be >= 0")
@@ -152,6 +154,8 @@ class Study:
             part = self._template()
             part.append(thetas, results, U=U, fidelity=int(self.model.fidelity))
             self.store.append(part)
+            if progress is not None:
+                progress(hi, n)
         if compact:
             self.store.compact()
         return self.store.load(mmap=True)
