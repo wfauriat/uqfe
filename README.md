@@ -6,6 +6,7 @@ developed together on the cylinder-in-channel (von Kármán street) problem. Pla
 | Path | Content |
 |---|---|
 | `src/ufe/` | solver package (S-track): mesh + harmonic-extension morphing (S4), FE (P1/P2, isoparametric circle/ellipse geometry), Taylor–Hood NS operators, IPCS and steady (Newton / Picard) solvers, continuation, parametric sensitivities, linear stability, phase-invariant QoIs/fields (S5), `ufe.uq` adapter (S6), declarative case families & tag registry, runner + CLI. Specs: [`S1_S2_SPEC.md`](docs/specs/S1_S2_SPEC.md), [`S3_SPEC.md`](docs/specs/S3_SPEC.md), [`S4_SPEC.md`](docs/specs/S4_SPEC.md), [`S5_S6_SPEC.md`](docs/specs/S5_S6_SPEC.md) |
+| `src/ufe_gui/` | optional desktop GUI (PySide6, `uv sync --extra gui`, then `ufe-gui`): case set-up with mesh preview, runs in a separate process with live forces, field viewer incl. the animated limit cycle. Guide: [`docs/GUI.md`](docs/GUI.md) |
 | `uq/` | `uqkit` UQ library (U-track): parameters, datasets, designs, reduction, surrogates, sensitivity, calibration. Spec: [`docs/specs/UQ_WRAPPER_SPEC.md`](docs/specs/UQ_WRAPPER_SPEC.md) |
 | `integration/` | integration probe: the prototype solver as a `uqkit.Model`, campaigns and analyses |
 | `toy/`, `bench/` | frozen prototypes (the probe still runs on `toy/`) |

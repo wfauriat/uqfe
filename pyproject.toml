@@ -18,6 +18,12 @@ dependencies = [
 
 [project.scripts]
 ufe = "ufe.__main__:main"
+ufe-gui = "ufe_gui.app:main"
+
+[project.optional-dependencies]
+gui = [
+    "pyside6>=6.7",
+]
 
 [dependency-groups]
 dev = [
