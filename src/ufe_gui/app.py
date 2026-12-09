@@ -22,6 +22,7 @@ import ufe
 import ufe_gui
 from ufe.config import RunConfig
 from ufe_gui import backend as be
+from ufe_gui.campaign_tab import CampaignTab
 from ufe_gui.case_tab import CaseTab
 from ufe_gui.run_tab import RunTab
 from ufe_gui.state import AppState
@@ -40,9 +41,11 @@ class MainWindow(QMainWindow):
         self.state = AppState(self)
         self.case_tab = CaseTab()
         self.run_tab = RunTab()
+        self.campaign_tab = CampaignTab(self.state)
         self.tabs = QTabWidget()
         self.tabs.addTab(self.case_tab, "1  Case")
         self.tabs.addTab(self.run_tab, "2  Run and fields")
+        self.tabs.addTab(self.campaign_tab, "3  Campaign")
         self.setCentralWidget(self.tabs)
 
         self.log_view = QPlainTextEdit()
@@ -53,7 +56,7 @@ class MainWindow(QMainWindow):
         dock.setWidget(self.log_view)
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, dock)
 
-        for w in (self.case_tab, self.run_tab):
+        for w in (self.case_tab, self.run_tab, self.campaign_tab):
             w.log.connect(self.log)
         self.case_tab.run_requested.connect(self.start_run)
         self.run_tab.rerun_requested.connect(lambda: self.start_run(self.case_tab.config()))
@@ -112,6 +115,7 @@ class MainWindow(QMainWindow):
         self.case_tab._draw_preview(self.case_tab.last_preview)
         self.run_tab._draw_forces()
         self.run_tab.viewer.redraw()
+        self.campaign_tab.redraw_plots()
 
     # -- actions ------------------------------------------------------------------------------------------------
     def log(self, text: str) -> None:
@@ -188,6 +192,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, ev) -> None:  # noqa: N802 - Qt override
         self.run_tab.stop()
+        self.campaign_tab.stop()
         super().closeEvent(ev)
 
 
