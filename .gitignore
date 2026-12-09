@@ -3,7 +3,7 @@ __pycache__/
 *.npz
 bench/results_log*.txt
 toy/results/log_*.txt
-transcripts/local/
+# transcripts/local/
 integration/runs/
 # LaTeX build artefacts (docs/theory/theory.pdf and theory_v2.pdf are committed on purpose)
 *.aux
