@@ -33,15 +33,16 @@ optimisation (U6) done, multi-fidelity (U7) not started; M6 (cluster executor, h
 | Path | Content |
 |---|---|
 | `src/ufe/` | Solver package. `mesh/`: DistMesh-style generator, curved boundaries, harmonic-extension morphing of a template mesh (fixed topology across geometry samples). `fem/`: Lagrange P_k spaces, quadrature, isoparametric geometry (circle / ellipse). `physics/`: Taylor–Hood Navier–Stokes operators. `solvers/`: IPCS time stepping, steady Newton / Picard with continuation, parametric sensitivities, linear stability. `qoi.py`: forces, probes, phase-invariant statistics and limit-cycle fields. `cases/`: the `cylinder_channel` case family and the DFG presets. `runner.py` + `__main__.py`: runs and CLI. `uq.py`: `CylinderModel`, the only bridge to `uqkit`. Specs: [`S1_S2`](docs/specs/S1_S2_SPEC.md), [`S3`](docs/specs/S3_SPEC.md), [`S4`](docs/specs/S4_SPEC.md), [`S5_S6`](docs/specs/S5_S6_SPEC.md) |
+| `src/ufe_gui/` | Optional desktop GUI (PySide6) over `ufe` and `uqkit`, six tabs: case set-up with mesh preview, single runs with live forces and a field viewer, campaigns (design, resumable runs, dataset), surrogates and sensitivity, Bayesian calibration, robust optimisation. Qt-free backend modules (`backend*.py`) hold all calls to the libraries; solver work runs in child processes with progress and clean cancel. Guide: [`docs/GUI.md`](docs/GUI.md); gate reports: [`GUI_PHASE2_REPORT.md`](docs/GUI_PHASE2_REPORT.md), [`GUI_PHASE3_REPORT.md`](docs/GUI_PHASE3_REPORT.md) |
 | `uq/` | `uqkit`, its own package: `core` (parameters, datasets, resumable stores), `exec` (studies, process pools), `design`, `reduce` (weighted POD, KL), `surrogate` (GP, PCE, field surrogates), `validation`, `sensitivity` (Sobol, Morris, HSIC, active subspaces, field Sobol), `calibrate` (Laplace, MCMC, SMC, EKI / ES-MDA), `robust` (risk measures, SAA, surrogate SAA, Bayesian optimisation). Quickstart: [`uq/README.md`](uq/README.md); decisions: [`uq/docs/DECISIONS.md`](uq/docs/DECISIONS.md); specs: [`UQ_WRAPPER_SPEC.md`](docs/specs/UQ_WRAPPER_SPEC.md), [`U6_SPEC.md`](docs/specs/U6_SPEC.md) |
-| `tests/`, `uq/tests/` | `ufe` tests (fast suite + `slow` DFG benchmarks) and `uqkit` tests |
+| `tests/`, `uq/tests/` | `ufe` and GUI tests (fast suite + `slow` DFG benchmarks and long studies) and `uqkit` tests |
 | `benchmarks/` | Long studies that regenerate the verification documents: DFG (`dfg_study.py`), S3 (`s3_study.py`, `s3_probe.py`), geometry UQ (`s4_geometry_study.py`), steady UQ (`s6_steady_study.py`), joint campaign (`campaign_design.py`, `run_campaign.py`, `campaign_analysis.py`), unsteady calibration (`u5_unsteady_study.py`, `u5_posterior_viz.py`), robust optimisation (`u6b_*_demo.py`, `u6i_cylinder_robust.py`) |
 | `campaign/` | Joint campaign: design with stability labels (`design_stability.csv`), results (`results.csv`), analysis report and figures (`analysis/`), interactive viewer (`viewer/`). The run directories themselves (`campaign/runs/`) are not in git |
 | `docs/verification/` | Verification ladder, benchmark and study reports (`*.md`) with their machine-readable results (`*.json`, `*.csv`) |
 | `docs/theory/` | Theory companion: [`theory_v2.pdf`](docs/theory/theory_v2.pdf) (curated, solver and UQ mathematics), [`theory.pdf`](docs/theory/theory.pdf) (first version); `checks/` checks the formulas of the text against the code |
-| `docs/specs/` | Work-package specifications (solver S1–S6, UQ wrapper, U6, theory document) |
+| `docs/specs/` | Work-package specifications (solver S1–S6, UQ wrapper, U6, theory document, GUI phases 2–3) |
 | `SPEC_HIGH_LEVEL.md`, `SPEC_DETAILED.md` | Briefs for rebuilding the whole stack from scratch: what to build and how success is measured (high level), and the prescribed architecture and algorithms (detailed) |
-| `tools/` | `smoke.py` (install check: one steady and one unsteady run with plots), `render_fields.py` / `render_snapshots.py` (PNG / GIF of a stored run), `render_campaign.py` + `export_viewer_model.py` (campaign viewer assets), `transcript/` (session transcripts to HTML) |
+| `tools/` | `smoke.py` (install check: one steady and one unsteady run with plots), `gui_screenshots.py` (drives the GUI offscreen through a full session: end-to-end check and the screenshots in `docs/gui/`), `render_fields.py` / `render_snapshots.py` (PNG / GIF of a stored run), `render_campaign.py` + `export_viewer_model.py` (campaign viewer assets), `transcript/` (session transcripts to HTML) |
 | `integration/` | Integration probe: the frozen prototype solver as a `uqkit` model, used to test `uqkit` on real data before `ufe` existed |
 | `toy/`, `bench/` | Frozen prototypes and micro-benchmarks from the planning phase (kept for reference; `integration/` still runs on `toy/`) |
 | `transcripts/` | Sanitised session transcripts of the project (`shared/*.jsonl`) and the assembled HTML transcript |
@@ -110,6 +111,24 @@ if __name__ == "__main__":      # needed by the process pool when run as a scrip
 
 For `uqkit` on its own (designs, surrogates, sensitivity, calibration, robust optimisation on test functions), see
 [`uq/README.md`](uq/README.md); the `benchmarks/` scripts show complete studies on the solver.
+
+## Desktop GUI
+
+```bash
+uv sync --extra gui         # adds PySide6; ufe and uqkit do not depend on it
+uv run ufe-gui              # or: uv run python -m ufe_gui [case.json | run.npz] [--theme dark]
+```
+
+Six tabs: **1 Case** (presets, geometry, physics, solver options, mesh preview with quality), **2 Run and fields**
+(live forces, summary, field viewer with the animated limit cycle), **3 Campaign** (parameter space, design, cost
+estimate, resumable campaign with per-run progress, dataset table, campaign CSV import), **4 Surrogates and
+sensitivity** (GP / PCE / field surrogates with cross-validation, slice explorer, Sobol, Morris, HSIC, field Sobol
+maps, regime split), **5 Calibration** (synthetic or entered data, seven engines, diagnostics, posterior predictive
+check, solver verification), **6 Robust optimisation** (risk measures and constraints, SAA / surrogate SAA / Bayesian
+optimisation, design map, robust vs nominal verification by the solver). See [`docs/GUI.md`](docs/GUI.md).
+
+On a bare Linux machine Qt also needs `libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3`. The GUI tests skip
+when PySide6 or these libraries are missing; set `UFE_REQUIRE_GUI=1` to make that a failure.
 
 ## Reproducing the studies
 

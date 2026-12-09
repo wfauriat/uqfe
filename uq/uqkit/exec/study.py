@@ -14,7 +14,7 @@ from uqkit.core.model import Design, Model
 from uqkit.core.params import ParamSpace
 from uqkit.core.results import Result, Status
 from uqkit.core.store import DatasetStore
-from uqkit.exec.executors import Executor
+from uqkit.exec.executors import Executor, supports_on_done
 
 __all__ = ["Study", "ConfigMismatchError", "model_config", "evaluate_safely"]
 
@@ -130,11 +130,16 @@ class Study:
         assert plan is not None
         return plan
 
-    def run(self, executor: Executor, n: int, compact: bool = True) -> Dataset:
+    def run(self, executor: Executor, n: int, compact: bool = True,
+            progress=None, progress_per_run: bool = False) -> Dataset:
         """Ensure the store holds at least ``n`` rows; return the full dataset.
 
         Only the rows missing from the store are evaluated.  With ``compact`` the segments are
-        merged at the end so the returned dataset is memory-mapped.
+        merged at the end so the returned dataset is memory-mapped.  If ``progress`` is given,
+        ``progress(done, n)`` is called after each appended chunk (``done`` = rows stored).  With
+        ``progress_per_run=True`` it is called instead each time one more evaluation completes
+        (``done`` = rows evaluated; rows are still stored chunk by chunk), provided the executor's
+        ``map`` accepts ``on_done``; otherwise it falls back to once per chunk.
         """
         if n < 0:
             raise ValueError("n must be >= 0")
@@ -148,10 +153,17 @@ class Study:
             U = plan[lo:hi]
             thetas = self.space.from_unit(U)
             full = self.model.space.embed(thetas, self.space, self.fixed)
-            results = executor.map(task, list(full))
+            per_run = progress is not None and progress_per_run and supports_on_done(executor)
+            if per_run:
+                results = executor.map(task, list(full),
+                                        on_done=lambda k, lo=lo: progress(lo + k, n))
+            else:
+                results = executor.map(task, list(full))
             part = self._template()
             part.append(thetas, results, U=U, fidelity=int(self.model.fidelity))
             self.store.append(part)
+            if progress is not None and not per_run:
+                progress(hi, n)
         if compact:
             self.store.compact()
         return self.store.load(mmap=True)

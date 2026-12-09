@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -121,8 +122,13 @@ def _unpack_field_bundle(mean: np.ndarray, rms: np.ndarray, harm: np.ndarray | N
 
 
 def run(cfg: RunConfig, out_dir: str | None = None, restart: str | None = None, overwrite: bool = False,
-        progress: bool = False) -> RunResult:
-    """Run ``cfg`` (optionally continuing from a restart state) and return a :class:`RunResult`."""
+        progress: bool = False, callback: Callable[[dict[str, Any]], None] | None = None,
+        callback_every: int = 0) -> RunResult:
+    """Run ``cfg`` (optionally continuing from a restart state) and return a :class:`RunResult`.
+
+    ``callback`` (optional, e.g. for a GUI) receives plain dicts: ``{"stage": "setup", ...}`` once the case is built,
+    then ``{"stage": "step", "step", "nsteps", "t", "T", "cd", "cl", "dp"}`` every ``callback_every`` time steps
+    (default: about 400 calls per run) and at the last step.  It must not raise; it cannot change the run."""
     h = cfg.hash
     path = _run_dir(out_dir, cfg) if out_dir else None
     if path and not overwrite and os.path.exists(os.path.join(path, "result.json")):
@@ -146,6 +152,8 @@ def run(cfg: RunConfig, out_dir: str | None = None, restart: str | None = None, 
         res.mesh_id = setup.mesh.mesh_id
         res.template_id = setup.mesh.template_id
         s, nm, oc = setup.solver, cfg.numerics, cfg.outputs
+        if callback is not None:
+            callback({"stage": "setup", "solver": nm.solver, "nv": int(setup.mesh.nv), "nt": int(setup.mesh.nt)})
         if nm.solver == "steady":
             q, sol = setup.solve_steady()
             res.n_steps = int(q["iterations"])
@@ -167,6 +175,7 @@ def run(cfg: RunConfig, out_dir: str | None = None, restart: str | None = None, 
             if oc.avg_every < 1:
                 raise ValueError(f"avg_every ({oc.avg_every}) must be >= 1")
         nsteps = int(round((nm.T - s.t) / nm.dt))
+        cb_every = callback_every if callback_every > 0 else max(1, nsteps // 400)
         u_max = nm.blowup_factor * setup.u_peak
         need_cycle = oc.t_avg is not None and oc.cycle_phases > 0 and oc.cycle_harmonics > 0
         if oc.t_avg is not None and not need_cycle:
@@ -207,6 +216,10 @@ def run(cfg: RunConfig, out_dir: str | None = None, restart: str | None = None, 
                 snaps["v"].append(frame[:, 1].astype(np.float32))
                 snaps["p"].append(frame[:, 2].astype(np.float32))
                 snaps["omega"].append(frame[:, 3].astype(np.float32))
+            if callback is not None and ((n + 1) % cb_every == 0 or n + 1 == nsteps):
+                q = setup.qoi()
+                callback({"stage": "step", "step": n + 1, "nsteps": nsteps, "t": float(s.t), "T": float(nm.T),
+                          "cd": float(q["cd"]), "cl": float(q["cl"]), "dp": float(q["dp"])})
             if progress and (n + 1) % max(1, nsteps // 10) == 0:
                 print(f"  t={s.t:7.3f}  " + "  ".join(f"{k}={v[-1]:+.5f}" for k, v in hist.items() if k != "t" and v),
                       flush=True)

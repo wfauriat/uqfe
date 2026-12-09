@@ -67,3 +67,14 @@ def test_snapshot_times_hit_nearest_steps(dfg2d2, tmp_path):
     assert len(t) == 3 and np.all(np.abs(t - np.array([0.02, 0.03, 0.05])) <= 0.5 * dt + 1e-12)
     assert r.snapshots["omega"].shape[0] == 3
     assert run(dfg2d2.replace(numerics={"T": 0.05}), str(tmp_path)).snapshots == {}      # default: none
+
+
+def test_progress_callback_reports_setup_and_steps(dfg2d2):
+    events = []
+    r = run(dfg2d2.replace(numerics={"T": 0.05}), callback=events.append, callback_every=25)
+    assert r.ok
+    assert events[0]["stage"] == "setup" and events[0]["nt"] > 0
+    steps = [e for e in events if e["stage"] == "step"]
+    assert [e["step"] for e in steps] == [25, 50, 75, 100]
+    assert steps[-1]["nsteps"] == 100 and abs(steps[-1]["t"] - 0.05) < 1e-12
+    assert steps[-1]["cd"] == r.history["cd"][-1] and steps[-1]["cl"] == r.history["cl"][-1]
