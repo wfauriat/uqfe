@@ -66,7 +66,7 @@ libfontconfig1 libdbus-1-3`).
 * **`uqkit` calls**: `uqkit.calibrate` (`ForwardMap`, `ObservationOperator`, `NoiseModel`, `LogPosterior`, `Posterior`,
   `tempered_smc`, `adaptive_metropolis`, `ensemble_sampler`, `laplace`, `map_estimate`, `eki`, `es_mda`,
   `synthetic_data`, `is_inverse_crime`, `posterior_predictive`, `split_rhat`, `effective_sample_size`), plus
-  `ufe.mesh.find_triangle_and_bary` for P1 field sensor interpolation.
+  `ufe.qoi.point_matrix` for P1 field sensor interpolation.
 * **Anti-inverse-crime & surrogate variance**: synthetic observations default to a finer mesh (`level1`) or the true
   model rather than the surrogate being calibrated; if the same surrogate is used, an explicit inverse-crime warning
   banner is shown. GP predictive variance (`sigma²`) is included in the likelihood by default.

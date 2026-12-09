@@ -174,7 +174,7 @@ def capture_phase3(app, w: MainWindow, out_dir: str, n_samples: int = 32, worker
     _spin(app, lambda: True, 1)
     shot("20_robust_design_map")
 
-    # Verify robust vs nominal histograms (on the fitted U6-I surrogates for fast screenshot)
+    # Verify robust vs nominal histograms (surrogate prediction; auto-titled "Surrogate prediction" by RobustTab)
     if rob.last_result is not None and rob.last_result.surrogates is not None and rob._last_prob_cfg is not None:
         from ufe_gui import backend_robust as br
 

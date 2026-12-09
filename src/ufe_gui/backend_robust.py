@@ -287,8 +287,12 @@ class RobustRunResult:
     design_bounds: list[tuple[float, float]]
     n_evals: int
     history: list[dict[str, Any]]
+    objective_sense: str = "min"
+    constraint_bounds: dict[str, float] | None = None
     x_nom: np.ndarray | None = None
     nom_objective_risk: float | None = None
+    nominal_xi: dict[str, float] | None = None
+    nominal_xi_label: str = ""
     surrogates: dict[str, Any] | None = None
     train_U: np.ndarray | None = None
     train_Y: np.ndarray | None = None
@@ -303,6 +307,57 @@ def _design_bounds(prob: RobustProblem) -> list[tuple[float, float]]:
     return out
 
 
+def _phys_sign(sense: str) -> float:
+    return -1.0 if str(sense).lower() == "max" else 1.0
+
+
+def _phys_band(lo: float, hi: float, sign: float) -> tuple[float, float]:
+    a, b = sign * float(lo), sign * float(hi)
+    return (a, b) if a <= b else (b, a)
+
+
+def _resolve_nominal_xi(
+    prob: RobustProblem,
+    nominal_xi: dict[str, float] | None = None,
+    law: dict[str, tuple[str, float, float]] | None = None,
+) -> tuple[np.ndarray, dict[str, float], str]:
+    """Return ``(u_nom_xi (1, d_xi), phys_dict, label)`` for the deterministic nominal operating point."""
+    unc_params = prob.uncertain_space.params
+    vals: list[float] = []
+    phys: dict[str, float] = {}
+    used_explicit = False
+    used_law = False
+    used_space_nom = False
+
+    for p in unc_params:
+        if nominal_xi and p.name in nominal_xi:
+            v = float(nominal_xi[p.name])
+            used_explicit = True
+        elif law and p.name in law:
+            kind, a, b = law[p.name]
+            v = 0.5 * (float(a) + float(b)) if kind == "uniform" else float(a)
+            used_law = True
+        elif p.nominal is not None:
+            v = float(p.nominal)
+            used_space_nom = True
+        else:
+            v = float(p.dist.ppf(0.5))
+        vals.append(v)
+        phys[p.name] = v
+
+    u_nom = np.clip(prob.uncertain_space.to_unit(np.asarray(vals, dtype=float)[None, :]), 0.0, 1.0)
+    summary = ", ".join(f"{k}={v:.4g}" for k, v in phys.items())
+    if used_explicit:
+        label = f"operating point ({summary})"
+    elif used_law:
+        label = f"law centre ({summary})"
+    elif used_space_nom:
+        label = f"space nominal ({summary})"
+    else:
+        label = f"box midpoint u=0.5 ({summary})"
+    return u_nom, phys, label
+
+
 def run_robust_solve(
     prob: RobustProblem,
     xi: UncertainSample,
@@ -312,14 +367,22 @@ def run_robust_solve(
     initial: Any = None,
     seed: int = 0,
     config_meta: dict[str, Any] | None = None,
+    nominal_xi: dict[str, float] | None = None,
+    law: dict[str, tuple[str, float, float]] | None = None,
 ) -> RobustRunResult:
-    """Solve ``prob`` with ``saa_solve``, ``surrogate_saa``, or ``bayes_opt`` and return :class:`RobustRunResult`."""
+    """Solve ``prob`` with ``saa_solve``, ``surrogate_saa``, or ``bayes_opt`` and return :class:`RobustRunResult`.
+
+    Objective risk values, confidence bands, and convergence traces are returned in the **physical sign** of the
+    objective output (i.e. negated back when ``prob.objective.sense == "max"``).
+    """
     t0 = time.perf_counter()
     mc = dict(method_cfg or {})
     meth = str(method).lower()
     if meth not in ROBUST_METHODS:
         raise ValueError(f"unknown robust method {method!r} (expected one of {ROBUST_METHODS})")
 
+    sense = str(prob.objective.sense)
+    sign = _phys_sign(sense)
     surrogates = None
     train_U = train_Y = None
     p_feas: float | None = None
@@ -329,8 +392,8 @@ def run_robust_solve(
         r = saa_solve(prob, xi, n_starts=int(mc.get("n_starts", 6)), seed=int(seed))
         ev = evaluate_risk(prob, r.x, xi, n_boot=int(mc.get("n_boot", 100)), seed=int(seed) + 1)
         x_opt, u_x_opt = np.asarray(r.x, dtype=float), np.asarray(r.u_x, dtype=float)
-        obj_val = float(r.risk)
-        obj_ci = (float(ev.ci[0]), float(ev.ci[1]))
+        obj_val = sign * float(r.risk)
+        obj_ci = _phys_band(ev.ci[0], ev.ci[1], sign)
         margins = {c.output: float(m) for c, m in zip(prob.constraints, r.margins, strict=True)}
         feasible = bool(r.feasible)
         n_evals = int(r.n_model_evals)
@@ -350,8 +413,8 @@ def run_robust_solve(
             solve_kw={"n_starts": int(mc.get("n_starts", 4))},
         )
         x_opt, u_x_opt = np.asarray(r.x, dtype=float), np.asarray(r.u_x, dtype=float)
-        obj_val = float(r.risk)
-        obj_ci = (float(r.band[0]), float(r.band[1]))
+        obj_val = sign * float(r.risk)
+        obj_ci = _phys_band(r.band[0], r.band[1], sign)
         p_feas = float(r.p_feasible)
         margins = {c.output: float(m) for c, m in zip(prob.constraints, r.margins, strict=True)}
         feasible = bool(r.feasible)
@@ -364,11 +427,15 @@ def run_robust_solve(
         for i_h in range(n_h):
             u_h = hdict["u_x"][i_h] if "u_x" in hdict else u_x_opt
             x_h = prob.design_space.from_unit(u_h)
+            b_lo = float(hdict["band_lo"][i_h]) if "band_lo" in hdict else np.nan
+            b_hi = float(hdict["band_hi"][i_h]) if "band_hi" in hdict else np.nan
+            if np.isfinite(b_lo) and np.isfinite(b_hi):
+                b_lo, b_hi = _phys_band(b_lo, b_hi, sign)
             hist.append({
                 "iter": i_h,
-                "risk": float(hdict["risk"][i_h]),
-                "band_lo": float(hdict["band_lo"][i_h]) if "band_lo" in hdict else np.nan,
-                "band_hi": float(hdict["band_hi"][i_h]) if "band_hi" in hdict else np.nan,
+                "risk": sign * float(hdict["risk"][i_h]),
+                "band_lo": b_lo,
+                "band_hi": b_hi,
                 "p_feasible": float(hdict["p_feasible"][i_h]) if "p_feasible" in hdict else np.nan,
                 "x": np.asarray(x_h, dtype=float).tolist(),
                 "n_evals": int(hdict["n_evals"][i_h]) if "n_evals" in hdict else n_evals,
@@ -384,7 +451,7 @@ def run_robust_solve(
             seed=int(seed),
         )
         x_opt, u_x_opt = np.asarray(r.x, dtype=float), np.asarray(r.u_x, dtype=float)
-        obj_val = float(r.risk)
+        obj_val = sign * float(r.risk)
         obj_ci = (obj_val, obj_val)
         margins = {c.output: float(m) for c, m in zip(prob.constraints, r.margins, strict=True)}
         feasible = bool(r.feasible)
@@ -394,21 +461,23 @@ def run_robust_solve(
             u_h = hdict["u_x"][i_h] if "u_x" in hdict else u_x_opt
             hist.append({
                 "iter": i_h,
-                "risk": float(hdict["risk"][i_h]),
+                "risk": sign * float(hdict["risk"][i_h]),
                 "x": np.asarray(prob.design_space.from_unit(u_h), dtype=float).tolist(),
                 "n_evals": int(hdict["n_evals"][i_h]) if "n_evals" in hdict else i_h + 1,
             })
 
-    # Nominal (deterministic) optimum for comparison when cheap (surrogates or analytic callable)
+    # Nominal (deterministic) optimum at the operating point (nominal_xi -> law centre -> space nominal -> box mid)
     x_nom = nom_obj = None
+    nom_xi_phys: dict[str, float] | None = None
+    nom_xi_label = ""
     try:
         nom_prob = (RobustProblem(surrogates, prob.objective, prob.constraints, space=prob.space, fixed=prob.fixed)
                     if surrogates is not None else (prob if prob.kind != "model" else None))
         if nom_prob is not None:
-            u_nom_xi = np.full((1, prob.uncertain_space.d), 0.5)
-            nom_res = saa_solve(nom_prob, UncertainSample.given(u_nom_xi), n_starts=4, seed=int(seed))
+            u_nom_xi, nom_xi_phys, nom_xi_label = _resolve_nominal_xi(nom_prob, nominal_xi=nominal_xi, law=law)
+            nom_res = saa_solve(nom_prob, UncertainSample.given(u_nom_xi), n_starts=6, seed=int(seed))
             x_nom = np.asarray(nom_res.x, dtype=float)
-            nom_obj = float(nom_res.risk)
+            nom_obj = sign * float(nom_res.risk)
     except Exception:  # noqa: BLE001
         pass
 
@@ -433,8 +502,12 @@ def run_robust_solve(
         design_bounds=_design_bounds(prob),
         n_evals=n_evals,
         history=hist,
+        objective_sense=sense,
+        constraint_bounds={c.output: float(c.bound) for c in prob.constraints},
         x_nom=x_nom,
         nom_objective_risk=nom_obj,
+        nominal_xi=nom_xi_phys,
+        nominal_xi_label=nom_xi_label,
         surrogates=surrogates,
         train_U=train_U,
         train_Y=train_Y,
@@ -451,15 +524,16 @@ def design_map_grid(
     iy: int = 1,
     n_grid: int = 17,
 ) -> dict[str, Any]:
-    """Evaluate a 2-D objective risk and feasibility grid over design pair ``(ix, iy)``."""
+    """Evaluate a 2-D objective risk (in physical sign) and feasibility grid over design pair ``(ix, iy)``."""
     d_x = len(res.design_names)
+    sign = _phys_sign(prob.objective.sense)
     eval_prob = (RobustProblem(res.surrogates, prob.objective, prob.constraints, space=prob.space, fixed=prob.fixed)
                  if res.surrogates is not None else prob)
     if d_x < 2:
         g1 = np.linspace(0.0, 1.0, int(n_grid))
         u_pts = g1[:, None]
         x_pts = eval_prob.design_space.from_unit(u_pts)[:, 0]
-        obj_vals = np.asarray(eval_prob.risks(u_pts, xi)[0], dtype=float).ravel()
+        obj_vals = sign * np.asarray(eval_prob.risks(u_pts, xi)[0], dtype=float).ravel()
         return {"ndim": 1, "x1": x_pts, "obj": obj_vals, "name1": res.design_names[0]}
 
     g1 = np.linspace(0.0, 1.0, int(n_grid))
@@ -472,7 +546,7 @@ def design_map_grid(
     X1 = X_phys[:, ix].reshape(U1.shape)
     X2 = X_phys[:, iy].reshape(U2.shape)
     obj_raw, _, third = eval_prob.risks(u_base, xi)
-    obj_grid = np.asarray(obj_raw, dtype=float).reshape(U1.shape)
+    obj_grid = sign * np.asarray(obj_raw, dtype=float).reshape(U1.shape)
     third_arr = np.asarray(third)
     if third_arr.ndim == 2 and third_arr.shape[1] > 0:
         feas_grid = np.all(third_arr >= 0.0, axis=1).astype(float).reshape(U1.shape)
@@ -493,6 +567,34 @@ def design_map_grid(
     }
 
 
+def _eval_risk_from_samples(
+    prob: RobustProblem,
+    x: np.ndarray,
+    xi: UncertainSample,
+    s_phys: np.ndarray,
+    *,
+    n_boot: int = 100,
+    seed: int = 101,
+):
+    """Run ``uqkit.robust.evaluate_risk`` on pre-evaluated physical-signed samples without re-running the solver."""
+    out_names = list(prob.output_names)
+    data = {nm: s_phys[:, j] for j, nm in enumerate(out_names)}
+
+    def _cached_fn(theta: np.ndarray) -> dict[str, np.ndarray]:
+        n = len(theta)
+        return {nm: arr[:n] for nm, arr in data.items()}
+
+    cached_prob = RobustProblem(
+        _cached_fn,
+        prob.objective,
+        prob.constraints,
+        space=prob.space,
+        fixed=prob.fixed,
+        failure=prob.failure,
+    )
+    return evaluate_risk(cached_prob, x, xi, n_boot=n_boot, seed=seed)
+
+
 def verify_robust_designs(
     prob: RobustProblem,
     x_rob: np.ndarray,
@@ -501,16 +603,20 @@ def verify_robust_designs(
     *,
     seed: int = 101,
 ) -> dict[str, Any]:
-    """Evaluate the true model at ``x_rob`` (and ``x_nom``) on an independent ``xi_verify`` sample."""
+    """Evaluate ``prob`` once at ``x_rob`` (and ``x_nom``) on an independent ``xi_verify`` sample (physical sign)."""
     t0 = time.perf_counter()
+    sign = _phys_sign(prob.objective.sense)
     u_rob = prob.design_space.to_unit(np.asarray(x_rob, dtype=float))
-    s_rob = prob.samples(u_rob[None, :], xi_verify)[0]  # (N_xi, n_out)
-    ev_rob = evaluate_risk(prob, x_rob, xi_verify, n_boot=100, seed=int(seed))
+    s_rob = np.asarray(prob.samples(u_rob[None, :], xi_verify)[0], dtype=float).copy()  # (N_xi, n_out)
+    s_rob[:, 0] *= sign
+    ev_rob = _eval_risk_from_samples(prob, x_rob, xi_verify, s_rob, n_boot=100, seed=int(seed))
     out: dict[str, Any] = {
+        "source": str(prob.kind),
+        "objective_sense": str(prob.objective.sense),
         "outputs": list(prob.output_names),
-        "rob_samples": np.asarray(s_rob, dtype=float),
-        "rob_objective": float(ev_rob.value),
-        "rob_objective_ci": (float(ev_rob.ci[0]), float(ev_rob.ci[1])),
+        "rob_samples": s_rob,
+        "rob_objective": sign * float(ev_rob.value),
+        "rob_objective_ci": _phys_band(ev_rob.ci[0], ev_rob.ci[1], sign),
         "rob_constraints": [float(c) for c in ev_rob.margins],
         "nom_samples": None,
         "nom_objective": None,
@@ -519,10 +625,11 @@ def verify_robust_designs(
     }
     if x_nom is not None:
         u_nom = prob.design_space.to_unit(np.asarray(x_nom, dtype=float))
-        s_nom = prob.samples(u_nom[None, :], xi_verify)[0]
-        ev_nom = evaluate_risk(prob, x_nom, xi_verify, n_boot=100, seed=int(seed) + 1)
-        out["nom_samples"] = np.asarray(s_nom, dtype=float)
-        out["nom_objective"] = float(ev_nom.value)
+        s_nom = np.asarray(prob.samples(u_nom[None, :], xi_verify)[0], dtype=float).copy()
+        s_nom[:, 0] *= sign
+        ev_nom = _eval_risk_from_samples(prob, x_nom, xi_verify, s_nom, n_boot=100, seed=int(seed) + 1)
+        out["nom_samples"] = s_nom
+        out["nom_objective"] = sign * float(ev_nom.value)
         out["nom_constraints"] = [float(c) for c in ev_nom.margins]
     out["wall"] = float(time.perf_counter() - t0)
     return out
@@ -553,6 +660,8 @@ def _run_robust_job(payload: dict[str, Any], emit) -> dict[str, Any]:  # pragma:
             initial=initial,
             seed=int(payload.get("seed", 0)),
             config_meta={"prob_cfg": payload["prob_cfg"], "n_xi": int(payload.get("n_xi", 64))},
+            nominal_xi=payload.get("nominal_xi"),
+            law=payload.get("law"),
         )
         gmap = None
         if res.surrogates is not None or prob.kind != "model":
@@ -656,6 +765,7 @@ def save_robust(path_prefix: str, res: RobustRunResult) -> tuple[str, str | None
         "design_names": res.design_names,
         "uncertain_names": res.uncertain_names,
         "objective_name": res.objective_name,
+        "objective_sense": res.objective_sense,
         "constraint_names": res.constraint_names,
         "x_opt": res.x_opt,
         "objective_risk": res.objective_risk,
@@ -665,6 +775,8 @@ def save_robust(path_prefix: str, res: RobustRunResult) -> tuple[str, str | None
         "p_feasible": res.p_feasible,
         "x_nom": res.x_nom,
         "nom_objective_risk": res.nom_objective_risk,
+        "nominal_xi": res.nominal_xi,
+        "nominal_xi_label": res.nominal_xi_label,
         "n_evals": res.n_evals,
         "history": res.history,
         "wall": res.wall,

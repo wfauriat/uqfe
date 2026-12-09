@@ -568,25 +568,44 @@ class CalibTab(QWidget):
     def _draw_ppc(self, res: bc.CalibResult | None) -> None:
         pl = self.ppc_plot
         pl.clear()
-        ax = pl.figure.add_subplot(111)
         c = plot_colors()
         if res is None or res.ppc is None:
+            ax = pl.figure.add_subplot(111)
             ax.text(0.5, 0.5, "posterior predictive check appears after calibration",
                     ha="center", va="center", transform=ax.transAxes, color=c["fg"])
             ax.set_axis_off()
             pl.finish()
             return
-        x = np.arange(len(res.obs_names))
-        ym, q05, q95 = res.ppc["y_mean"], res.ppc["y_q05"], res.ppc["y_q95"]
-        err = np.vstack([np.maximum(ym - q05, 0.0), np.maximum(q95 - ym, 0.0)])
-        ax.errorbar(x, ym, yerr=err, fmt="o", capsize=4, color=c["highlight"], label="predictive mean ± 90% band")
-        ax.scatter(x, res.y_obs, marker="*", s=100, color=c["bad"], zorder=5, label="observed y")
-        ax.set_xticks(x)
-        ax.set_xticklabels(res.obs_names)
-        ax.set_ylabel("observation value")
-        ax.set_title("Posterior predictive check", fontsize=9)
-        ax.grid(True, axis="y", color=c["grid"], lw=0.4)
-        ax.legend(frameon=False, fontsize=8)
+        names = list(res.obs_names)
+        m = len(names)
+        ym = np.asarray(res.ppc["y_mean"], dtype=float)
+        q05 = np.asarray(res.ppc["y_q05"], dtype=float)
+        q95 = np.asarray(res.ppc["y_q95"], dtype=float)
+        y_obs = np.asarray(res.y_obs, dtype=float)
+        y_sd = np.asarray(res.ppc.get("y_sd", np.maximum((q95 - q05) / 3.29, 1e-12)), dtype=float)
+
+        ncols = min(m, 4)
+        nrows = int(np.ceil(m / ncols))
+        axs = pl.figure.subplots(nrows, ncols, squeeze=False).ravel()
+        for j in range(m):
+            ax = axs[j]
+            lo_err = max(float(ym[j] - q05[j]), 0.0)
+            hi_err = max(float(q95[j] - ym[j]), 0.0)
+            ax.errorbar(
+                [0.0], [ym[j]], yerr=[[lo_err], [hi_err]], fmt="o", capsize=5,
+                color=c["highlight"], label="pred. mean ± 90% band",
+            )
+            ax.scatter([0.0], [y_obs[j]], marker="*", s=110, color=c["bad"], zorder=5, label="observed y")
+            z = (y_obs[j] - ym[j]) / max(float(y_sd[j]), 1e-12)
+            ax.set_title(f"{names[j]} (z = {z:+.2f}σ)", fontsize=9)
+            ax.set_xticks([])
+            ax.set_xlim(-0.5, 0.5)
+            ax.grid(True, axis="y", color=c["grid"], lw=0.4)
+            if j == 0:
+                ax.legend(frameon=False, fontsize=7.5, loc="best")
+        for j in range(m, len(axs)):
+            axs[j].set_axis_off()
+        pl.figure.suptitle("Posterior predictive check (per-output scale)", fontsize=10)
         pl.finish()
 
     def _display_verify(self, ver: dict[str, Any]) -> None:

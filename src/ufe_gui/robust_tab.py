@@ -246,25 +246,62 @@ class RobustTab(QWidget):
         self._sync_from_state()
 
     # ---- Sync & form helpers ----------------------------------------------------------------------------------
-    def _sync_from_state(self, *_) -> None:
-        space = self.state.space
+    def _populate_roles(
+        self,
+        params_info: list[tuple[str, int, float]],
+    ) -> None:
         self._role_rows = []
-        if space is None:
-            self.role_tbl.setRowCount(0)
-            return
-        self.role_tbl.setRowCount(space.d)
-        for i, p in enumerate(space.params):
-            nm = QTableWidgetItem(p.name)
+        self.role_tbl.setRowCount(len(params_info))
+        for i, (name, role_idx, val) in enumerate(params_info):
+            nm = QTableWidgetItem(name)
             nm.setFlags(nm.flags() & ~Qt.ItemFlag.ItemIsEditable)
             role_cb = QComboBox()
             role_cb.addItems(["Design (x)", "Uncertain (ξ)", "Fixed"])
-            role_cb.setCurrentIndex(0 if p.name in ("aspect", "angle") or i == 0 else 1)
-            nom = float(p.nominal) if p.nominal is not None else float(p.dist.ppf(0.5))
-            fix_sp = _spin(nom)
+            role_cb.setCurrentIndex(role_idx)
+            fix_sp = _spin(val)
             self.role_tbl.setItem(i, 0, nm)
             self.role_tbl.setCellWidget(i, 1, role_cb)
             self.role_tbl.setCellWidget(i, 2, fix_sp)
-            self._role_rows.append({"name": p.name, "role": role_cb, "fixed": fix_sp})
+            self._role_rows.append({"name": name, "role": role_cb, "fixed": fix_sp})
+
+    def _populate_u6i_roles(self) -> None:
+        p = br.u6i_preset_config()
+        dset = set(p["design_names"])
+        nom = p["nominal_xi"]
+        space = self.state.space
+        if space is not None and dset.issubset(set(space.names)):
+            info = []
+            for param in space.params:
+                if param.name in dset:
+                    r_idx = 0
+                elif param.name in p["uncertain_names"]:
+                    r_idx = 1
+                else:
+                    r_idx = 2
+                v = float(nom[param.name]) if param.name in nom else (
+                    float(param.nominal) if param.nominal is not None else float(param.dist.ppf(0.5))
+                )
+                info.append((param.name, r_idx, v))
+        else:
+            info = [(nm, 0, 1.0 if nm == "aspect" else 0.0) for nm in p["design_names"]]
+            info += [(nm, 1, float(nom.get(nm, 0.0))) for nm in p["uncertain_names"]]
+        self._populate_roles(info)
+
+    def _sync_from_state(self, *_) -> None:
+        if str(self.source_combo.currentData()) == "preset:u6i":
+            self._populate_u6i_roles()
+            return
+        space = self.state.space
+        if space is None:
+            self._role_rows = []
+            self.role_tbl.setRowCount(0)
+            return
+        info = []
+        for i, p in enumerate(space.params):
+            r_idx = 0 if p.name in ("aspect", "angle") or i == 0 else 1
+            nom = float(p.nominal) if p.nominal is not None else float(p.dist.ppf(0.5))
+            info.append((p.name, r_idx, nom))
+        self._populate_roles(info)
 
     def _on_source_changed(self, *_) -> None:
         key = str(self.source_combo.currentData())
@@ -285,6 +322,7 @@ class RobustTab(QWidget):
             self.method_combo.setCurrentText("surrogate_saa" if key == "test:tail" else "saa_solve")
         elif key == "preset:u6i":
             p = br.u6i_preset_config()
+            self._populate_u6i_roles()
             self._set_obj(p["objective"]["output"], p["objective"]["risk"], p["objective"]["param"],
                           p["objective"]["sense"])
             c0 = p["constraints"][0]
@@ -293,6 +331,7 @@ class RobustTab(QWidget):
             self.method_combo.setCurrentText("surrogate_saa")
             self.n_xi_spin.setValue(64)
         else:
+            self._sync_from_state()
             ds = self.state.dataset
             if ds is not None and ds.scalar_names:
                 self.obj_out.clear()
@@ -343,6 +382,7 @@ class RobustTab(QWidget):
         failure = self.failure_combo.currentText()
         surr_map = None
         law = None
+        nominal_xi = None
         initial = None
 
         if key.startswith("test:"):
@@ -369,6 +409,7 @@ class RobustTab(QWidget):
                 "failure": failure,
             }
             law = p["law"]
+            nominal_xi = p["nominal_xi"]
             if self.seed_from_ds.isChecked():
                 initial = ds
         else:
@@ -412,6 +453,7 @@ class RobustTab(QWidget):
             "prob_cfg": prob_cfg,
             "surrogate_map": surr_map,
             "law": law,
+            "nominal_xi": nominal_xi,
             "initial": initial,
             "method": self.method_combo.currentText(),
             "method_cfg": {
@@ -514,29 +556,48 @@ class RobustTab(QWidget):
     # ---- Display ----------------------------------------------------------------------------------------------
     def _display_result(self, res: br.RobustRunResult) -> None:
         c = plot_colors()
-        f_html = (f"<span style='color:{c['ok']}'><b>FEASIBLE</b></span>" if res.feasible
-                  else f"<span style='color:{c['bad']}'><b>INFEASIBLE</b></span>")
+        feas_tag = "FEASIBLE (GP mean)" if (res.feasible and res.p_feasible is not None) else (
+            "FEASIBLE" if res.feasible else "INFEASIBLE"
+        )
+        f_html = (f"<span style='color:{c['ok']}'><b>{feas_tag}</b></span>" if res.feasible
+                  else f"<span style='color:{c['bad']}'><b>{feas_tag}</b></span>")
         parts = [f"method <b>{res.method}</b>", f"hash <tt>{res.config_hash}</tt>", f_html,
                  f"evals {res.n_evals}", f"wall {res.wall:.2f} s"]
         if res.p_feasible is not None:
-            parts.append(f"P(feasible) = {res.p_feasible:.2f}")
+            parts.append(f"P_GP(feasible) = {res.p_feasible:.2f} (GP posterior path fraction)")
         self.meta_lbl.setText(" &nbsp;|&nbsp; ".join(parts))
 
         rows = []
-        for nm, val in zip(res.design_names, res.x_opt, strict=True):
+        colors: dict[tuple[int, int], str] = {}
+        for j, (nm, val) in enumerate(zip(res.design_names, res.x_opt, strict=True)):
             nom_s = ""
             if res.x_nom is not None:
-                j = res.design_names.index(nm)
                 nom_s = f"nominal opt: {res.x_nom[j]:.5g}"
+                if j == 0 and res.nominal_xi_label:
+                    nom_s += f"  @ {res.nominal_xi_label}"
             rows.append((f"x*[{nm}]", f"{val:.5g}", nom_s))
+        sense_tag = f", {res.objective_sense}" if res.objective_sense else ""
         rows.append((
-            f"objective risk ({res.objective_name})",
+            f"objective risk ({res.objective_name}{sense_tag})",
             f"{res.objective_risk:.5g}",
             f"[{res.objective_ci[0]:.5g}, {res.objective_ci[1]:.5g}]",
         ))
+        bounds_map = res.constraint_bounds or {}
         for cn, margin in res.constraint_margins.items():
-            rows.append((f"margin ({cn})", f"{margin:+.5g}", "feasible (>= 0)" if margin >= 0 else "violated (< 0)"))
-        self.opt_table.set_rows(rows)
+            scale = max(1.0, abs(float(bounds_map.get(cn, 0.0))))
+            tol = 1e-6 * scale
+            r_idx = len(rows)
+            if abs(margin) <= tol:
+                status = f"active (|margin| <= {tol:.0e})"
+                colors[(r_idx, 2)] = "ok"
+            elif margin > 0.0:
+                status = "feasible (> 0)"
+                colors[(r_idx, 2)] = "ok"
+            else:
+                status = "violated (< 0)"
+                colors[(r_idx, 2)] = "bad"
+            rows.append((f"margin ({cn})", f"{margin:+.5g}", status))
+        self.opt_table.set_rows(rows, colors=colors)
 
         self._draw_map()
         self._draw_convergence(res)
@@ -553,19 +614,22 @@ class RobustTab(QWidget):
             ax.set_axis_off()
             pl.finish()
             return
+        sense_tag = f" ({res.objective_sense})" if res.objective_sense else ""
         if gm["ndim"] == 1:
             ax.plot(gm["x1"], gm["obj"], color=c["highlight"], lw=1.6, label="objective risk")
             ax.axvline(res.x_opt[0], color=c["ok"], ls="--", lw=1.2, label=f"x* = {res.x_opt[0]:.4g}")
             if res.x_nom is not None:
                 ax.axvline(res.x_nom[0], color=c["warn"], ls=":", lw=1.2, label=f"x_nom = {res.x_nom[0]:.4g}")
             ax.set_xlabel(gm["name1"])
-            ax.set_ylabel(f"risk ({res.objective_name})")
+            ax.set_ylabel(f"risk {res.objective_name}{sense_tag}")
             ax.set_title("1-D robust design risk curve", fontsize=9)
             ax.grid(True, color=c["grid"], lw=0.4)
             ax.legend(frameon=False, fontsize=8)
         else:
             cf = ax.contourf(gm["X1"], gm["X2"], gm["obj"], levels=20, cmap="viridis")
-            pl.figure._ufe_colorbars.append(pl.figure.colorbar(cf, ax=ax, label=f"risk ({res.objective_name})"))
+            pl.figure._ufe_colorbars.append(
+                pl.figure.colorbar(cf, ax=ax, label=f"risk {res.objective_name}{sense_tag}")
+            )
             if np.any(gm["feas"] < 0.5) and np.any(gm["feas"] > 0.5):
                 ax.contour(gm["X1"], gm["X2"], gm["feas"], levels=[0.5], colors=["white"], linewidths=1.5)
             path_x = [h["x"] for h in res.history if "x" in h and len(h["x"]) >= 2]
@@ -602,7 +666,7 @@ class RobustTab(QWidget):
         if any(np.isfinite(lo)):
             ax.fill_between(iters, lo, hi, color=c["highlight"], alpha=0.2, label="90% band")
         ax.set_xlabel("iteration")
-        ax.set_ylabel(f"risk ({res.objective_name})")
+        ax.set_ylabel(f"risk ({res.objective_name}, {res.objective_sense})")
         ax.set_title("Optimisation convergence", fontsize=9)
         ax.grid(True, color=c["grid"], lw=0.4)
         ax.legend(frameon=False, fontsize=8)
@@ -614,6 +678,13 @@ class RobustTab(QWidget):
         c = plot_colors()
         outs = ver["outputs"]
         n_out = len(outs)
+        src_kind = str(ver.get("source", "model"))
+        src_title = {
+            "model": "Solver verification",
+            "surrogate": "Surrogate prediction",
+            "surrogates": "Surrogate prediction",
+            "callable": "Analytic verification",
+        }.get(src_kind, f"Verification ({src_kind})")
         axs = pl.figure.subplots(1, n_out, squeeze=False).ravel()
         for j, nm in enumerate(outs):
             ax = axs[j]
@@ -622,9 +693,15 @@ class RobustTab(QWidget):
                 ax.hist(ver["nom_samples"][:, j], bins=14, alpha=0.5, color=c["warn"], label="nominal x_nom")
             ax.set_xlabel(nm)
             ax.set_ylabel("count")
-            ax.set_title(f"{nm} (N={len(ver['rob_samples'])})", fontsize=9)
+            extra = ""
+            if j == 0 and ver.get("rob_objective") is not None:
+                extra = f" | risk: {ver['rob_objective']:.3g}"
+                if ver.get("nom_objective") is not None:
+                    extra += f" vs {ver['nom_objective']:.3g}"
+            ax.set_title(f"{nm} (N={len(ver['rob_samples'])}{extra})", fontsize=9)
             ax.grid(True, color=c["grid"], lw=0.4)
             ax.legend(frameon=False, fontsize=8)
+        pl.figure.suptitle(src_title, fontsize=10)
         pl.finish()
 
     # ---- Persistence ------------------------------------------------------------------------------------------

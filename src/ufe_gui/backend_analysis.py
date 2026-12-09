@@ -443,7 +443,7 @@ def fit_field_surrogate(
         "kind": "gp",
         "kernel": cfg.get("kernel", "matern52"),
         "noise_variance": cfg.get("noise_variance", 0.0),
-        "shared_kernel": bool(cfg.get("shared_kernel", True)),
+        "shared_kernel": bool(cfg.get("shared_kernel", False)),
         "n_restarts": int(cfg.get("n_restarts", 2)),
         "seed": int(cfg.get("seed", 0)),
     }
