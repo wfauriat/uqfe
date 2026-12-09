@@ -22,6 +22,7 @@ import ufe
 import ufe_gui
 from ufe.config import RunConfig
 from ufe_gui import backend as be
+from ufe_gui.calib_tab import CalibTab
 from ufe_gui.campaign_tab import CampaignTab
 from ufe_gui.case_tab import CaseTab
 from ufe_gui.run_tab import RunTab
@@ -44,11 +45,13 @@ class MainWindow(QMainWindow):
         self.run_tab = RunTab()
         self.campaign_tab = CampaignTab(self.state)
         self.surrogate_tab = SurrogateTab(self.state)
+        self.calib_tab = CalibTab(self.state)
         self.tabs = QTabWidget()
         self.tabs.addTab(self.case_tab, "1  Case")
         self.tabs.addTab(self.run_tab, "2  Run and fields")
         self.tabs.addTab(self.campaign_tab, "3  Campaign")
         self.tabs.addTab(self.surrogate_tab, "4  Surrogates and sensitivity")
+        self.tabs.addTab(self.calib_tab, "5  Calibration")
         self.setCentralWidget(self.tabs)
 
         self.log_view = QPlainTextEdit()
@@ -59,7 +62,7 @@ class MainWindow(QMainWindow):
         dock.setWidget(self.log_view)
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, dock)
 
-        for w in (self.case_tab, self.run_tab, self.campaign_tab, self.surrogate_tab):
+        for w in (self.case_tab, self.run_tab, self.campaign_tab, self.surrogate_tab, self.calib_tab):
             w.log.connect(self.log)
         self.case_tab.run_requested.connect(self.start_run)
         self.run_tab.rerun_requested.connect(lambda: self.start_run(self.case_tab.config()))
@@ -120,6 +123,7 @@ class MainWindow(QMainWindow):
         self.run_tab.viewer.redraw()
         self.campaign_tab.redraw_plots()
         self.surrogate_tab.redraw_plots()
+        self.calib_tab.redraw_plots()
 
     # -- actions ------------------------------------------------------------------------------------------------
     def log(self, text: str) -> None:
@@ -195,9 +199,13 @@ class MainWindow(QMainWindow):
             "Runs execute in a separate process; the GUI only reads their results."))
 
     def closeEvent(self, ev) -> None:  # noqa: N802 - Qt override
+        self.case_tab._debounce.stop()
+        for th in list(self.case_tab._threads):
+            th.wait(5000)
         self.run_tab.stop()
         self.campaign_tab.stop()
         self.surrogate_tab.stop()
+        self.calib_tab.stop()
         super().closeEvent(ev)
 
 
