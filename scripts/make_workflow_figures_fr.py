@@ -129,10 +129,10 @@ def make_agent_swarm() -> None:
     _arrow(ax, (0.80, 0.44), (0.69, 0.31), rad=-0.25)
     _arrow(ax, (0.31, 0.245), (0.21, 0.44), rad=-0.25)
     _arrow(ax, (0.21, 0.575), (0.31, 0.765), rad=-0.25)
-    ax.text(0.5, 0.505, "jusqu'à ce que\nles critères\nsoient atteints", ha="center", va="center",
+    ax.text(0.5, 0.505, "jusqu'à ce que\nles critères\nsoient satisfaits", ha="center", va="center",
             fontsize=8, color=MUTED, style="italic")
     ax.text(0.5, 0.06,
-            "Le modèle ne se contente pas de proposer du texte :\nil agit sur une vraie machine et constate le résultat.",
+            "Le modèle ne se contente pas de proposer du texte :\nil agit sur une vraie machine et observe le résultat.",
             ha="center", va="center", fontsize=8, color=MUTED)
 
     # --- Panneau droit : l'essaim
@@ -189,7 +189,7 @@ def make_architecture() -> None:
     _box(ax, 0.02, 0.04, 0.42, 0.30, "① Simulateur d'écoulement  (ufe)",
          "maillage du canal et de l'obstacle\n"
          "résolution des équations de Navier-Stokes\n"
-         "par éléments finis (régimes stable et oscillant)\n"
+         "par éléments finis (régimes stationnaire et oscillant)\n"
          "calcul des efforts, de la pression, du sillage",
          color=BLUE, fill="#eff6ff", bsize=8)
     _box(ax, 0.56, 0.04, 0.42, 0.30, "② Boîte à outils incertitudes  (uqkit)",
@@ -214,7 +214,7 @@ def make_architecture() -> None:
 # 4. Chronologie par vague
 # ---------------------------------------------------------------------------
 def make_waves() -> None:
-    vagues = ["V0\nInstall.", "V1\nMaillage,\nÉF, UQ", "V2\nSolveurs,\nSA, calage",
+    vagues = ["V0\nInstall.", "V1\nMaillage,\nÉF, UQ", "V2\nSolveurs,\nsensib., calage",
               "V3\nGéométrie,\nétude stat.", "V4\nÉtude\ninstat., docs", "V5\nOptim.,\nstabilité",
               "V6\nInterface\ngraphique"]
     agents = [0, 3, 3, 2, 2, 2, 3]
@@ -237,7 +237,7 @@ def make_waves() -> None:
     a1.yaxis.set_major_formatter(virgule)
     a1.set_title("Temps des agents et temps de calcul, par vague", fontsize=10, color=INK)
     a1.legend(frameon=False, fontsize=8, loc="upper left")
-    a1.annotate("la vague 4 est dominée par\nle calcul des écoulements :\nl'agent attend, sans consommer\nde jetons",
+    a1.annotate("la vague 4 est dominée par\nle calcul des écoulements :\nl'agent attend, sans consommer\nde tokens",
                 xy=(4.2, 78), xytext=(5.0, 52), fontsize=7.4, color=MUTED,
                 arrowprops=dict(arrowstyle="->", color=MUTED, lw=0.8))
 
@@ -269,8 +269,8 @@ def make_footprint() -> None:
         "Calage et optimisation sous incertitude\n(Laplace, MCMC, CVaR, optimisation bayésienne)",
         "Métamodèles et sensibilité\n(POD, krigeage, chaos polynomial, Sobol, Morris)",
         "Solveurs d'écoulement et stabilité\n(stationnaire, instationnaire, bifurcation)",
-        "Maillage et éléments finis courbes\n(grille en « O », vérification par solutions fabriquées)",
-        "Socle technique\n(environnement, isolation, 64 tests, télémesure)",
+        "Maillage et éléments finis courbes\n(grille en « O », vérification par solutions manufacturées)",
+        "Socle technique\n(environnement, isolation, 64 tests, télémétrie)",
     ]
     kloc = [5.3, 2.3, 3.2, 3.1, 2.3, 1.8]
     cols = [VIOLET, "#8b5cf6", GREEN, BLUE, "#0284c7", "#475569"]
