@@ -133,6 +133,7 @@ class CampaignTab(QWidget):
         self._last_live_draw = 0.0
         self._live_done = 0
         self._live_n = 0
+        self._live_existing = 0
         self._scalar_checks: dict[str, QCheckBox] = {}
         self._field_checks: dict[str, QCheckBox] = {}
         self._last_study_wall = 0.0
@@ -274,6 +275,10 @@ class CampaignTab(QWidget):
         self.chunk_spin.setRange(0, 10_000)
         self.chunk_spin.setSpecialValueText("auto")
         self.chunk_spin.setValue(0)
+        self.chunk_spin.setToolTip(
+            "Rows written to the store (and table / scatter refreshed) once per chunk; work lost on a crash is at most "
+            "one chunk. auto = max(8, 4 x workers). Progress is reported after every finished run regardless."
+        )
         self.hash_label = QLabel("")
         f_run.addRow("store dir", store_row)
         f_run.addRow("workers", self.workers_spin)
@@ -725,11 +730,12 @@ class CampaignTab(QWidget):
             return False
 
         self._live_done = 0
+        self._live_existing = 0
         self._live_n = payload["n"]
         self.job = bs.StudyJob(payload).start()
-        self.strip.set_running(True, busy=False)
-        self.strip.set_fraction(0.0)
-        self.strip.set_status("RUNNING", "warn", f"0 / {self._live_n}")
+        self.strip.set_running(True, busy=True)        # busy until the first run finishes (then determinate)
+        self.strip.set_status("RUNNING", "warn",
+                              f"0 / {self._live_n}: waiting for the first run to finish ({payload['workers']} workers)")
         self.log.emit(f"campaign started: {mcfg['kind']}, n={payload['n']}, workers={payload['workers']}, "
                       f"store={store_path}")
         self._poll_timer.start()
@@ -760,19 +766,25 @@ class CampaignTab(QWidget):
             if ev.get("stage") == "setup":
                 self._live_n = int(ev.get("n", self._live_n))
                 self._last_study_hash = str(ev.get("config_hash", ""))[:16]
+                self._live_existing = min(int(ev.get("n_existing", 0)), self._live_n)
+                if self._live_existing > 0:             # resumed: rows already in the store count as done
+                    self._live_done = self._live_existing
+                    self.strip.set_fraction(self._live_done / max(self._live_n, 1))
             elif ev.get("stage") == "progress":
                 self._live_done = int(ev["done"])
                 self._live_n = int(ev["n"])
                 self.strip.set_fraction(self._live_done / max(self._live_n, 1))
         if job.state == "running":
             el = job.elapsed
-            if self._live_done > 0 and self._live_n > 0:
-                frac = self._live_done / self._live_n
-                eta = el * (1.0 - frac) / max(frac, 1e-9)
+            new = self._live_done - self._live_existing
+            todo = self._live_n - self._live_existing
+            if new > 0 and todo > 0:                    # ETA from the runs computed in this session only
+                eta = el * (todo - new) / new
                 self.strip.set_status("RUNNING", "warn",
                                       f"{self._live_done} / {self._live_n} ({el:.0f} s, ~{eta:.0f} s left)")
             else:
-                self.strip.set_status("RUNNING", "warn", f"{self._live_done} / {self._live_n} ({el:.0f} s)")
+                self.strip.set_status("RUNNING", "warn", f"{self._live_done} / {self._live_n} ({el:.0f} s): "
+                                      "waiting for the first run to finish")
             if self._live_done > 0 and time.time() - self._last_live_draw > 1.0:
                 self._last_live_draw = time.time()
                 self._try_refresh_live_scatter()

@@ -40,6 +40,10 @@ libfontconfig1 libdbus-1-3`).
   process-group teardown). Cancelling terminates all pool workers cleanly with at most one chunk lost; re-running
   against the same store continues from the last committed chunk. Config mismatches list differing keys and never
   overwrite the store.
+* **Progress**: reported after every finished run (`Study.run(..., progress_per_run=True)`; the pool collects results
+  as they complete), while rows are still written to the store, and the table / scatter refreshed, once per chunk.
+  Until the first run finishes the bar is busy (indeterminate); a resumed campaign starts at the stored fraction and its
+  ETA counts only the runs computed in the current session.
 * **Known limits**: `campaign/design_stability.csv` imports as a scalar-only dataset unless per-run `fields.npz`
   directories exist on disk.
 

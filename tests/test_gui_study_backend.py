@@ -116,6 +116,22 @@ def test_study_job_ishigami(tmp_path):
     assert any("seed" in d for d in diffs)
 
 
+def test_study_job_reports_progress_per_run_within_a_chunk(tmp_path):
+    """A campaign that fits in one chunk (auto chunk = 8 >= n) must still report progress run by run."""
+    rows = bs.default_param_rows("ishigami")
+    space, fixed = bs.rows_to_space_and_fixed(rows)
+    payload = bs.build_study_payload(
+        {"kind": "ishigami", "delay": 0.25}, space, fixed, {"name": "Sobol", "seed": 0},
+        n=8, seed=0, store_path=str(tmp_path / "per_run"), workers=2, chunk_size=None,
+    )
+    job = bs.StudyJob(payload).start()
+    events = job.wait(timeout=120)
+    assert job.state == "done", job.error
+    done = [e["done"] for e in events if e.get("stage") == "progress"]
+    assert done[-1] == 8 and all(a <= b for a, b in zip(done, done[1:], strict=False))
+    assert len({d for d in done if d < 8}) >= 2, f"no intermediate progress: {done}"
+
+
 def test_study_cancel_no_orphans(tmp_path):
     store_dir = str(tmp_path / "ishi_cancel")
     rows = bs.default_param_rows("ishigami")

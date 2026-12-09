@@ -632,7 +632,7 @@ def _run_study_job(payload: dict[str, Any], emit) -> StudyResult:  # pragma: no 
     ex = SerialExecutor() if workers == 1 else LocalPoolExecutor(workers=workers, blas_threads=1)
     try:
         try:
-            ds = study.run(ex, n=n, progress=on_progress)
+            ds = study.run(ex, n=n, progress=on_progress, progress_per_run=True)   # one event per finished run
         except ConfigMismatchError as exc:
             diffs = check_store_compatibility(store_path, payload)
             detail = ("\nDiffering keys:\n  " + "\n  ".join(diffs)) if diffs else ""

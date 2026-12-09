@@ -18,6 +18,11 @@ def _square(x):
     return x * x
 
 
+def _slow_square(x):
+    time.sleep(0.03 * ((7 * x) % 5))   # uneven durations: completion order != input order
+    return x * x
+
+
 @pytest.fixture(scope="module")
 def pool():
     with LocalPoolExecutor(workers=2) as ex:
@@ -165,3 +170,43 @@ def test_study_over_role_subset_with_fixed(tmp_path):
     with pytest.raises(ConfigMismatchError):
         Study(m, UniformDesign(), tmp_path / "a", space=sub, fixed={"c": 0.6}).run(
             SerialExecutor(), 2)
+
+
+def test_executors_on_done_reports_each_completion(pool):
+    items = list(range(23))
+    for ex in (SerialExecutor(), pool):
+        seen = []
+        out = ex.map(_slow_square, items, on_done=seen.append)
+        assert out == [i * i for i in items]                  # input order kept
+        assert seen == list(range(1, len(items) + 1))  # one call per completed item
+    assert pool.map(_square, []) == [] and SerialExecutor().map(_square, [], on_done=print) == []
+
+
+def test_study_progress_per_run_and_fallback(tmp_path, pool):
+    model = IshigamiModel()
+
+    def run(ex, name, **kw):
+        seen = []
+        ds = Study(model, UniformDesign(), tmp_path / name, seed=3, chunk_size=8).run(
+            ex, 20, progress=lambda d, n: seen.append((d, n)), **kw)
+        return ds, seen
+
+    ds_chunk, seen = run(SerialExecutor(), "chunk")
+    assert seen == [(8, 20), (16, 20), (20, 20)]   # default: once per stored chunk (unchanged)
+    ds_run, seen = run(SerialExecutor(), "run", progress_per_run=True)
+    assert seen == [(k, 20) for k in range(1, 21)]
+    ds_pool, seen = run(pool, "pool", progress_per_run=True)
+    assert [d for d, _ in seen] == list(range(1, 21))
+
+    class NoOnDone:                                # executor written without on_done
+        n_workers = 1
+
+        def map(self, fn, items):
+            return [fn(x) for x in items]
+
+    ds_old, seen = run(NoOnDone(), "old", progress_per_run=True)
+    assert seen == [(8, 20), (16, 20), (20, 20)]   # falls back to per chunk
+    for d in (ds_chunk, ds_run, ds_pool, ds_old):
+        d.cost = np.zeros(len(d))
+    for d in (ds_run, ds_pool, ds_old):
+        assert datasets_equal(ds_chunk, d)

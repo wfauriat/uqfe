@@ -1,13 +1,21 @@
-"""Executors: map a function over items, results returned in input order."""
+"""Executors: map a function over items, results returned in input order.
+
+``map(fn, items, on_done=None)``: the optional ``on_done(k)`` is called in the calling process
+each time one more item has completed (``k`` = items completed so far, in completion order), e.g.
+to report progress while a long batch runs.  Executors written without ``on_done`` remain valid:
+``Study`` only passes it when supported.
+"""
 
 from __future__ import annotations
 
+import functools
+import inspect
 import multiprocessing as mp
 import os
 from collections.abc import Callable, Sequence
 from typing import Any, Protocol, TypeVar, runtime_checkable
 
-__all__ = ["Executor", "SerialExecutor", "LocalPoolExecutor", "THREAD_ENV_VARS"]
+__all__ = ["Executor", "SerialExecutor", "LocalPoolExecutor", "THREAD_ENV_VARS", "supports_on_done"]
 
 T = TypeVar("T")
 R = TypeVar("R")
@@ -25,13 +33,32 @@ class Executor(Protocol):
     def map(self, fn: Callable[[T], R], items: Sequence[T]) -> list[R]: ...
 
 
+def supports_on_done(executor: Any) -> bool:
+    """True if ``executor.map`` accepts the optional ``on_done`` progress callback."""
+    try:
+        return "on_done" in inspect.signature(executor.map).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def _call_indexed(fn: Callable[[T], R], item: tuple[int, T]) -> tuple[int, R]:
+    i, x = item
+    return i, fn(x)
+
+
 class SerialExecutor:
     """Runs everything in the calling process."""
 
     n_workers = 1
 
-    def map(self, fn: Callable[[T], R], items: Sequence[T]) -> list[R]:
-        return [fn(x) for x in items]
+    def map(self, fn: Callable[[T], R], items: Sequence[T],
+            on_done: Callable[[int], None] | None = None) -> list[R]:
+        out = []
+        for x in items:
+            out.append(fn(x))
+            if on_done is not None:
+                on_done(len(out))
+        return out
 
     def close(self) -> None:
         pass
@@ -80,12 +107,22 @@ class LocalPoolExecutor:
                         os.environ[v] = old
         return self._pool
 
-    def map(self, fn: Callable[[T], R], items: Sequence[T]) -> list[R]:
+    def map(self, fn: Callable[[T], R], items: Sequence[T],
+            on_done: Callable[[int], None] | None = None) -> list[R]:
         items = list(items)
         if not items:
             return []
-        chunk = max(1, len(items) // (4 * self.n_workers))
-        return self._ensure().map(fn, items, chunksize=chunk)
+        if on_done is None:
+            chunk = max(1, len(items) // (4 * self.n_workers))
+            return self._ensure().map(fn, items, chunksize=chunk)
+        # Progress wanted: one item per task, collected as completed, returned in input order.
+        out: list[Any] = [None] * len(items)
+        task = functools.partial(_call_indexed, fn)
+        it = self._ensure().imap_unordered(task, enumerate(items), chunksize=1)
+        for k, (i, r) in enumerate(it, start=1):
+            out[i] = r
+            on_done(k)
+        return out
 
     def close(self) -> None:
         if self._pool is not None:

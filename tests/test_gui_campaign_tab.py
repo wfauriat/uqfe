@@ -68,7 +68,11 @@ def test_campaign_tab_ishigami_flow(app, win, tmp_path):
     # Run campaign by clicking Run
     ct.strip.start_btn.click()
     assert ct.running
+    # Until the first run finishes the bar is busy (indeterminate), not a frozen 0 %
+    assert ct.strip.progress.maximum() == 0
+    assert "waiting for the first run" in ct.strip.status.text()
     _spin(app, lambda: not ct.running, timeout=60)
+    assert ct.strip.progress.maximum() == 1000 and ct.strip.progress.value() == 1000
     assert win.state.dataset is not None
     assert win.state.dataset.n == 32
     assert int(win.state.dataset.valid().sum()) == 32
