@@ -120,12 +120,87 @@ def capture_phase2(app, w: MainWindow, out_dir: str, n_samples: int = 32, worker
     w.set_theme("light")
 
 
+def capture_phase3(app, w: MainWindow, out_dir: str, n_samples: int = 32, workers: int = 2) -> None:
+    ct, st, cal, rob = w.campaign_tab, w.surrogate_tab, w.calib_tab, w.robust_tab
+
+    def shot(name: str) -> None:
+        p = os.path.join(out_dir, f"{name}.png")
+        w.grab().save(p)
+        print("->", p, flush=True)
+
+    # 1. Load cached steady level0 32-run campaign & fit GP for Tab 5 Calibration
+    store_dir = os.path.join("runs", "gui_studies", f"screenshots_steady_{n_samples}")
+    if not os.path.isfile(os.path.join(store_dir, "manifest.json")):
+        capture_phase2(app, w, out_dir, n_samples=n_samples, workers=workers)
+    else:
+        ct.load_store_dir(store_dir)
+        w.state.model_config = {"kind": "cylinder", "mode": "steady", "level": "level0", "stability": 0}
+        w.tabs.setCurrentWidget(st)
+        st.gp_restarts.setValue(2)
+        st.fit_scalar_btn.click()
+        _spin(app, lambda: not st.running, 120)
+
+    # Tab 5 Calibration: level-1 synthetic truth + level-0 GP surrogate + tempered SMC
+    w.tabs.setCurrentWidget(cal)
+    cal.n_samples_spin.setValue(600)
+    cal.strip.start_btn.click()
+    _spin(app, lambda: not cal.running, 240)
+    cal.right_tabs.setCurrentIndex(0)  # Corner plot
+    _spin(app, lambda: True, 1)
+    shot("17_calib_corner")
+
+    cal.right_tabs.setCurrentIndex(2)  # Posterior predictive
+    _spin(app, lambda: True, 1)
+    shot("18_calib_ppc")
+
+    w.set_theme("dark")
+    cal.right_tabs.setCurrentIndex(0)
+    _spin(app, lambda: True, 1)
+    shot("19_calib_dark")
+    w.set_theme("light")
+
+    # 2. Tab 6 Robust optimisation: U6-I cylinder preset seeded with campaign/design_stability.csv
+    ct.import_campaign_file(os.path.join("campaign", "design_stability.csv"))
+    w.tabs.setCurrentWidget(rob)
+    rob.source_combo.setCurrentIndex(rob.source_combo.findData("preset:u6i"))
+    rob.n_xi_spin.setValue(64)
+    rob.n_iter_spin.setValue(1)
+    rob.batch_spin.setValue(2)
+    rob.max_runs_spin.setValue(4)
+    rob.workers_spin.setValue(workers)
+    rob.strip.start_btn.click()
+    _spin(app, lambda: not rob.running, 300)
+    rob.right_tabs.setCurrentIndex(0)  # 2-D design map
+    _spin(app, lambda: True, 1)
+    shot("20_robust_design_map")
+
+    # Verify robust vs nominal histograms (on the fitted U6-I surrogates for fast screenshot)
+    if rob.last_result is not None and rob.last_result.surrogates is not None and rob._last_prob_cfg is not None:
+        from ufe_gui import backend_robust as br
+
+        sprob = br.build_robust_problem(
+            dict(rob._last_prob_cfg, source_kind="surrogate"), surrogate_map=rob.last_result.surrogates
+        )
+        xi_v = br.build_uncertain_sample(sprob, n=64, seed=101, law=rob._last_law)
+        rob.last_verify = br.verify_robust_designs(sprob, rob.last_result.x_opt, rob.last_result.x_nom, xi_v, seed=101)
+        rob._display_verify(rob.last_verify)
+    rob.right_tabs.setCurrentIndex(2)  # Verification histograms
+    _spin(app, lambda: True, 1)
+    shot("21_robust_verify")
+
+    w.set_theme("dark")
+    rob.right_tabs.setCurrentIndex(0)
+    _spin(app, lambda: True, 1)
+    shot("22_robust_dark")
+    w.set_theme("light")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default="docs/gui")
     ap.add_argument("--theme", default="light", choices=("light", "dark"))
     ap.add_argument("--T", type=float, default=8.0, help="end time of the unsteady run")
-    ap.add_argument("--phase", default="all", choices=("1", "2", "all"), help="which phase screenshots to capture")
+    ap.add_argument("--phase", default="all", choices=("1", "2", "3", "all"), help="which phase screenshots to capture")
     ap.add_argument("--n-campaign", type=int, default=32, help="samples for Phase 2 steady level0 campaign")
     ap.add_argument("--workers", type=int, default=min(4, os.cpu_count() or 1))
     a = ap.parse_args(argv)
@@ -192,6 +267,8 @@ def main(argv=None) -> int:
 
     if a.phase in ("2", "all"):
         capture_phase2(app, w, a.out, n_samples=a.n_campaign, workers=a.workers)
+    if a.phase in ("3", "all"):
+        capture_phase3(app, w, a.out, n_samples=a.n_campaign, workers=a.workers)
     return 0
 
 
