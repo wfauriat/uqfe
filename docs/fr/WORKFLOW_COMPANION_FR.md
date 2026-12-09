@@ -16,7 +16,7 @@
 - **L'exercice.** Un superviseur humain a confié à un ensemble d'agents d'intelligence artificielle, un coordinateur et quinze agents spécialisés, la construction complète d'un logiciel scientifique à partir d'un cahier des charges d'environ 170 lignes.
 - **Le résultat.** Environ 20 000 lignes de code, de tests et de documentation : un simulateur d'écoulement de fluide, une bibliothèque de quantification des incertitudes, deux études complètes et une application de bureau à six onglets.
 - **La vérification.** Le simulateur reproduit 7 des 8 valeurs d'un cas test de référence reconnu internationalement ; la huitième, la portance maximale, reste 1,9 % sous l'intervalle attendu. L'ensemble est couvert par 64 tests automatisés, tous réussis.
-- **Le temps.** 2 h 32 min de bout en bout, pauses de validation humaine comprises. À titre de comparaison, un spécialiste travaillant seul aurait besoin de plusieurs semaines à plusieurs mois (estimation discutée au § 9).
+- **Le temps.** 2 h 32 min de bout en bout, pauses de validation humaine comprises. À titre de comparaison, un spécialiste travaillant seul aurait besoin de plusieurs semaines à plusieurs mois (estimation discutée à la section 9).
 - **Le rôle de l'humain.** Il n'a écrit aucune ligne de code. Il a formulé la consigne, donné son feu vert à chaque étape, surveillé la consommation de ressources et réorienté le travail quand il le fallait.
 - **La leçon principale.** La qualité de la préparation (des objectifs vérifiables, des pièges signalés d'avance, des frontières nettes entre modules) a davantage pesé que la puissance des modèles.
 
@@ -26,12 +26,12 @@
 
 Ce document s'adresse à des lecteurs de formation scientifique **qui ne sont pas forcément spécialistes** de mécanique des fluides, de statistique ou de développement logiciel. Chaque notion technique est expliquée à sa première apparition, et un **glossaire** figure en annexe A.
 
-- Les **§ 1 à 3** posent le décor : ce qu'est un « agent » d'IA, le problème physique traité et ce que recouvre la quantification des incertitudes.
-- Les **§ 4 à 7** décrivent ce qui a été produit, comment le travail s'est déroulé et pourquoi il a abouti.
-- Les **§ 8 et 9** discutent les limites de l'exercice et l'ordre de grandeur du temps gagné.
-- Le **§ 10** propose une mise en perspective, domaine par domaine.
+- Les **sections 1 à 3** posent le décor : ce qu'est un « agent » d'IA, le problème physique traité et ce que recouvre la quantification des incertitudes.
+- Les **sections 4 à 7** décrivent ce qui a été produit, comment le travail s'est déroulé et pourquoi il a abouti.
+- Les **sections 8 et 9** discutent les limites de l'exercice et l'ordre de grandeur du temps gagné.
+- La **section 10** propose une mise en perspective, domaine par domaine.
 
-Les chiffres proviennent du journal de construction et des relevés de télémétrie conservés dans le dépôt (voir § 11). Lorsqu'un chiffre est une **estimation** et non une mesure, le texte le précise.
+Les chiffres proviennent du journal de construction et des relevés de télémétrie conservés dans le dépôt (voir la section 11). Lorsqu'un chiffre est une **estimation** et non une mesure, le texte le précise.
 
 ---
 
@@ -75,7 +75,7 @@ Le superviseur n'a pas été un simple spectateur : il est intervenu à plusieur
 
 ### 1.4 Tokens, quotas et coût
 
-Les modèles de langage lisent et écrivent du texte découpé en **tokens** (en français, « jetons »), des fragments de trois à quatre caractères environ. Leur usage est facturé, ou décompté d'un quota, au nombre de tokens lus et écrits. À chaque étape, un agent relit tout ou partie de l'historique de son travail, si bien que le volume lu dépasse de loin le volume réellement produit. Le superviseur avait donc demandé **un suivi régulier de la consommation**, afin de pouvoir freiner si nécessaire. Les compteurs exacts ne sont pas accessibles depuis la machine de travail ; le § 9 en donne une estimation raisonnée.
+Les modèles de langage lisent et écrivent du texte découpé en **tokens** (en français, « jetons »), des fragments de trois à quatre caractères environ. Leur usage est facturé, ou décompté d'un quota, au nombre de tokens lus et écrits. À chaque étape, un agent relit tout ou partie de l'historique de son travail, si bien que le volume lu dépasse de loin le volume réellement produit. Le superviseur avait donc demandé **un suivi régulier de la consommation**, afin de pouvoir freiner si nécessaire. Les compteurs exacts ne sont pas accessibles depuis la machine de travail ; la section 9 en donne une estimation raisonnée.
 
 ---
 
@@ -98,7 +98,7 @@ Un nouveau simulateur dont les résultats tombent dans ces intervalles apporte u
 Le comportement de l'écoulement est gouverné par un seul nombre sans dimension, le **nombre de Reynolds** (Re). Il compare l'inertie du fluide, qui tend à le faire continuer tout droit, à sa viscosité, qui tend à amortir les mouvements. Un Reynolds faible correspond à un écoulement lent et « sirupeux », un Reynolds élevé à un écoulement vif, propice aux instabilités.
 
 - **Cas 2D-1, Re = 20 : régime stationnaire.** L'écoulement est calme et ne varie pas dans le temps. Deux petits tourbillons, presque symétriques, restent accrochés derrière le cylindre. Sur le maillage le plus fin, **les quatre grandeurs de référence tombent dans les intervalles publiés** (traînée 5,580 ; portance 0,0106 ; longueur de recirculation 0,0846 ; différence de pression 0,1173).
-- **Cas 2D-2, Re = 100 : régime périodique.** Le sillage oscille et libère des tourbillons alternés, comme sur l'image d'ouverture. **Trois des quatre grandeurs** tombent dans les intervalles. La portance maximale (0,971) reste 1,9 % sous la borne basse (0,99), ce qui tient vraisemblablement à une résolution insuffisante du maillage dans le sillage proche (voir § 8).
+- **Cas 2D-2, Re = 100 : régime périodique.** Le sillage oscille et libère des tourbillons alternés, comme sur l'image d'ouverture. **Trois des quatre grandeurs** tombent dans les intervalles. La portance maximale (0,971) reste 1,9 % sous la borne basse (0,99), ce qui tient vraisemblablement à une résolution insuffisante du maillage dans le sillage proche (voir la section 8).
 
 Entre ces deux régimes, l'écoulement stationnaire perd sa stabilité à une valeur précise du nombre de Reynolds, dite **critique** : une petite perturbation, au lieu de s'amortir, se met alors à croître jusqu'à une oscillation entretenue. Les mathématiciens parlent de **bifurcation de Hopf**. Un module d'analyse de stabilité, écrit en vague 5, situe ce seuil à **Re<sub>c</sub> = 51,2** sur le maillage utilisé pour les campagnes, en accord avec les simulations directes, qui encadrent la transition entre 45 et 55.
 
@@ -203,7 +203,7 @@ En **2 h 32 min** de temps écoulé, pauses de validation humaine comprises, un 
 
 1. **Les agents chargés d'écrire du code sont rapides et réguliers.** Les quatorze agents dont c'était la tâche ont tous terminé en **2 à 8 minutes**, sans relance ni changement de modèle.
 2. **Ce qui prend du temps, c'est la physique.** Près de **80 % du temps de calcul** de la machine a été absorbé par les simulations instationnaires de la vague 4 : une trentaine d'écoulements oscillants, chacun calculé sur des milliers de pas de temps. Pendant ces longs calculs, l'agent concerné attendait **sans consommer de tokens**. Le facteur limitant n'était donc pas l'IA, mais la puissance de la machine (2 processeurs).
-3. **Le calcul parallèle demande de la rigueur, même sur une petite machine.** Les bibliothèques de calcul matriciel lancent par défaut plusieurs fils d'exécution (*threads*). Avec deux simulations lancées en parallèle, elles se disputaient les deux processeurs. Limiter chaque simulation à un seul fil a fait passer l'accélération obtenue avec deux processus de 1,01 à 1,26. L'arrêt des deux processus orphelins évoqués au § 1.3 a rendu à la campagne en cours environ 83 % de la puissance de calcul.
+3. **Le calcul parallèle demande de la rigueur, même sur une petite machine.** Les bibliothèques de calcul matriciel lancent par défaut plusieurs fils d'exécution (*threads*). Avec deux simulations lancées en parallèle, elles se disputaient les deux processeurs. Limiter chaque simulation à un seul fil a fait passer l'accélération obtenue avec deux processus de 1,01 à 1,26. L'arrêt des deux processus orphelins évoqués à la section 1.3 a rendu à la campagne en cours environ 83 % de la puissance de calcul.
 
 **Ce qui a permis d'éviter les conflits.** Chaque agent possédait ses propres fichiers, et les conventions d'interface communes avaient été fixées **avant** le lancement de chaque vague : la structure de données du maillage (ordre des nœuds) en vague 1, l'état partagé de l'application graphique en vague 6. L'intégration a ainsi fonctionné du premier coup à chaque vague.
 
@@ -267,16 +267,16 @@ Un retour d'expérience honnête doit dire ce qui n'a pas été atteint, et ce q
 
 - **Portance maximale du cas oscillant.** Elle reste 1,9 % sous l'intervalle de référence. Un niveau de maillage plus fin est déjà programmé et prêt à l'emploi, mais son coût dépassait ce que permettait la petite machine dans le temps imparti.
 - **Atelier graphique.** Il est fonctionnel et testé, mais n'a pas encore été éprouvé par un usage réel prolongé : son ergonomie reste à affiner.
-- **Tokens non mesurés.** Les compteurs exacts de la plateforme ne sont pas accessibles depuis la machine de travail. Les chiffres du § 9 sont des estimations.
+- **Tokens non mesurés.** Les compteurs exacts de la plateforme ne sont pas accessibles depuis la machine de travail. Les chiffres de la section 9 sont des estimations.
 
 **Points de vigilance ajoutés pour cette version française**
 
 - **Les agents ont écrit leurs propres tests.** Ils risquent donc d'être juges et parties. Ce risque est fortement atténué par le recours à des références **extérieures** (intervalles publiés, solutions analytiques exactes, fonctions tests de la littérature), que les agents ne pouvaient pas ajuster à leur convenance. Il ne disparaît pas pour autant, en particulier pour l'interface graphique, qui ne dispose pas de tels juges.
 - **Aucune relecture humaine approfondie du code n'a encore eu lieu.** Le superviseur a contrôlé les résultats aux points de contrôle, pas chaque ligne. Une revue par des spécialistes de chaque domaine serait indispensable avant tout usage sérieux.
 - **Un calage instationnaire vérifié sur un petit échantillon.** Dans l'étude instationnaire, le calage n'a pu être confronté qu'à 4 références fines. Les taux de couverture obtenus (75 % et 83 %) sont donc très imprécis.
-- **Le temps de préparation n'est pas compté.** Les 2 h 32 min n'incluent pas la rédaction du cahier des charges, qui condense une expertise considérable (voir § 6.3).
+- **Le temps de préparation n'est pas compté.** Les 2 h 32 min n'incluent pas la rédaction du cahier des charges, qui condense une expertise considérable (voir la section 6.3).
 - **Le processus lui-même n'est pas strictement reproductible.** Le code produit l'est, mais relancer l'exercice produirait un code différent, peut-être de qualité différente. Une seule exécution ne permet pas de mesurer cette variabilité.
-- **Le « tout fait maison » est une règle d'exercice.** Dans un projet réel, on réutiliserait des bibliothèques éprouvées, et le travail des agents changerait de nature (§ 10).
+- **Le « tout fait maison » est une règle d'exercice.** Dans un projet réel, on réutiliserait des bibliothèques éprouvées, et le travail des agents changerait de nature (voir la section 10).
 
 ---
 
@@ -392,10 +392,10 @@ Les documents suivants, en anglais, se trouvent dans le dépôt.
 
 ## Annexe B. Citations originales (anglais)
 
-**Consigne initiale du superviseur (§ 6.1)**
+**Consigne initiale du superviseur (section 6.1)**
 
 > I'd like you to try and supervize the following build exercise. I attached coarse specifications for what to build. i'd like you to orchestrate the build, using a swarm of sub-agents that you will monitor (use Hydrogen agents on medium, for starters, see if that needs adjustement later, with my permission / gate). As an addition to what is described in the enclosed specification document, I want two things : for you to record, and agents reporting to you, timestamps and token / compute effort all along the building workflow / process, ALSO, regular check from you against quota consumption and report to me, to gate, that usage does not get out of control (I may ask you to adjust sub-agents efforts along the way as a result). I started a working branch for you (uqfe-autom), you have full autonomy on it, you can push to that branch without restrictions, and without looking or alterating other branches. Start by reading back to me the instruction, and I will give you the "go-ahead".
 
-**Question finale du superviseur (§ 9.1)**
+**Question finale du superviseur (section 9.1)**
 
 > last thing. Two rough estimates. What would be your estimate on token use overall (orchestrator + agents), tokens in and tokens out, wild guess if any ? How much time do you think it would take a hardened professionnal to build something of this reach / breadth (professional in dev, or in stats or in physics, not all three at the same time, or could be ?) another wild guess ? How about a young PhD student ? Try to give your best guess, even if it is necessarily imprecise.
