@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cylinder-channel campaign viewer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --fg:#1d2330; --muted:#6b7385; --line:#dde1e8; --bg:#f6f7f9; --card:#fff; --acc:#2563eb;
+          --st:#2b6cb0; --un:#dd6b20; --warn:#b7791f; --bad:#c53030; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--fg); background:var(--bg); }
+  header { padding:10px 16px; border-bottom:1px solid var(--line); background:var(--card); display:flex; gap:16px; align-items:baseline; flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0; }
+  header .meta { color:var(--muted); font-size:12px; }
+  main { display:grid; grid-template-columns: 340px minmax(0,1fr); gap:12px; padding:12px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin-bottom:12px; }
+  .card h2 { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:0 0 8px; font-weight:600; }
+  .slider { display:grid; grid-template-columns: 58px 1fr 78px; gap:6px; align-items:center; margin:3px 0; }
+  .slider label { font-weight:600; }
+  .slider input[type=range] { width:100%; }
+  .slider .val { font-variant-numeric:tabular-nums; text-align:right; }
+  .slider .val.out { color:var(--bad); font-weight:600; }
+  .row { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-top:6px; }
+  button, select { font:inherit; padding:3px 8px; border:1px solid var(--line); border-radius:5px; background:#fff; cursor:pointer; }
+  button:hover { border-color:var(--acc); }
+  .kv { display:grid; grid-template-columns: auto 1fr; gap:2px 10px; font-variant-numeric:tabular-nums; }
+  .kv div:nth-child(odd) { color:var(--muted); }
+  .badge { display:inline-block; padding:1px 8px; border-radius:10px; font-weight:600; color:#fff; font-size:12px; }
+  .badge.steady { background:var(--st); } .badge.unsteady { background:var(--un); }
+  .note { color:var(--muted); font-size:12px; margin-top:4px; }
+  .warn { color:var(--warn); font-size:12px; margin-top:4px; font-weight:600; }
+  table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums; }
+  th, td { text-align:right; padding:2px 4px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th:first-child, td:first-child { text-align:left; }
+  th { color:var(--muted); font-weight:600; font-size:12px; }
+  .fieldbar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:6px; }
+  .pred { max-width:860px; }                  /* GP prediction panel width (canvas keeps its resolution) */
+  #glwrap { position:relative; border:1px solid var(--line); background:#fff; }
+  #gl { display:block; width:100%; }
+  #cbar { display:block; width:100%; height:auto; margin-top:4px; }
+  .imgs img { max-width:min(100%, 860px); display:block; margin:6px 0; border:1px solid var(--line); }
+  .imgs .pair img { max-width:100%; }
+  .imgs .pair { display:grid; grid-template-columns: 1fr 1fr; gap:8px; }
+  #mini { width:100%; aspect-ratio:1; border:1px solid var(--line); cursor:crosshair; display:block; }
+  .legend span { margin-right:10px; }
+  .legend i { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:3px; vertical-align:middle; }
+  #err { color:var(--bad); padding:20px; font-weight:600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Cylinder in a channel: campaign viewer</h1>
+  <span class="meta" id="meta"></span>
+</header>
+<div id="err"></div>
+<main id="app" hidden>
+  <section>
+    <div class="card">
+      <h2>Parameters</h2>
+      <div id="sliders"></div>
+      <div class="row">
+        <label><input type="checkbox" id="extrap"> allow extrapolation (±25 % beyond the box)</label>
+      </div>
+      <div class="row">
+        <button id="snap" title="move every slider to the nearest design point">Snap to nearest run</button>
+        <button id="centre">Centre of box</button>
+        <select id="pick"><option value="">go to run…</option></select>
+      </div>
+      <div class="kv" style="margin-top:8px">
+        <div>Re = Ubar·2R/ν</div><div id="re"></div>
+        <div>nearest run</div><div id="nearest"></div>
+      </div>
+      <div id="outbox" class="warn" hidden>Outside the design box: the GPs revert towards the training mean, so treat this as indicative only.</div>
+    </div>
+
+    <div class="card">
+      <h2>Regime (linear-stability classifier)</h2>
+      <div class="kv">
+        <div>Re λ₁</div><div id="lam"></div>
+        <div>P(unsteady)</div><div id="punst"></div>
+        <div>Re<sub>c</sub> here</div><div id="rec"></div>
+        <div>regime used</div><div><span id="regbadge" class="badge"></span></div>
+      </div>
+      <div class="row">
+        <label><input type="radio" name="reg" value="auto" checked> auto</label>
+        <label><input type="radio" name="reg" value="steady"> force steady</label>
+        <label><input type="radio" name="reg" value="unsteady"> force unsteady</label>
+      </div>
+      <div id="onsetwarn" class="warn" hidden>Close to the onset of shedding: the regime is uncertain and the surrogates are least reliable here.</div>
+      <div id="forcewarn" class="warn" hidden></div>
+    </div>
+
+    <div class="card">
+      <h2>Quantities of interest</h2>
+      <table id="qoi"></table>
+      <div class="note">GP mean ± 2σ · LOO Q² of each GP · solver value at the nearest run (same regime only)</div>
+    </div>
+
+    <div class="card">
+      <h2>Design map</h2>
+      <div class="row" style="margin:0 0 6px">
+        x <select id="ax"></select> y <select id="ay"></select>
+      </div>
+      <canvas id="mini" width="600" height="600"></canvas>
+      <div class="note legend"><span><i style="background:var(--st)"></i>steady run</span><span><i style="background:var(--un)"></i>unsteady run</span><span><i style="background:#fff;border:2px solid var(--bad)"></i>suspect</span></div>
+      <div class="note">Shading: predicted regime in this plane, other parameters at their slider values (line: Re λ₁ = 0). Click to jump to a run.</div>
+    </div>
+  </section>
+
+  <section>
+    <div class="card">
+      <h2>GP prediction</h2>
+      <div class="fieldbar">
+        <select id="field"></select>
+        <label><input type="checkbox" id="showstd"> show GP std</label>
+        <span id="playbox" hidden><button id="play">❚❚</button> phase <span id="phase"></span></span>
+        <span class="note" id="fieldnote"></span>
+      </div>
+      <div class="pred">
+        <div id="glwrap"><canvas id="gl" width="1400" height="478"></canvas></div>
+        <canvas id="cbar" width="1400" height="68"></canvas>
+      </div>
+      <div class="note" id="notes"></div>
+    </div>
+    <div class="card imgs">
+      <h2>Solver: nearest run</h2>
+      <div id="solver"></div>
+    </div>
+  </section>
+</main>
+<script src="model.js"></script>
+<script src="manifest.js"></script>
+<script>
+"use strict";
+(function () {
+const M = window.UQFE_MODEL, MAN = window.UQFE_MANIFEST || null;
+if (!M) { document.getElementById("err").textContent = "model.js not found: run tools/export_viewer_model.py first."; return; }
+document.getElementById("err").remove();
+document.getElementById("app").hidden = false;
+const $ = (id) => document.getElementById(id);
+
+// ---------------------------------------------------------------- data decoding and GP prediction
+const TYPED = { float64: Float64Array, float32: Float32Array, uint16: Uint16Array, uint32: Uint32Array };
+function dec(o) {   // {dtype, shape, b64} little-endian -> typed array
+  const s = atob(o.b64), u8 = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) u8[i] = s.charCodeAt(i);
+  return new TYPED[o.dtype](u8.buffer);
+}
+const S5 = Math.sqrt(5);
+class GP {   // matern-5/2 ARD GP, exported from uqkit (see tools/export_viewer_model.py: viewer_predict)
+  constructor(g) {
+    this.dims = g.dims; this.ls = g.ls; this.s2 = g.s2; this.nug = g.nugget; this.scale = g.scale; this.mu = g.mean;
+    this.U = dec(g.U); this.n = g.U.shape[0]; this.d = g.U.shape[1];
+    this.alpha = dec(g.alpha); this.m = g.alpha.shape[1]; this.L = dec(g.L);
+    this.loo = g.loo_q2;
+  }
+  kstar(u) {
+    const n = this.n, d = this.d, x = this.dims.map((j) => u[j]), ks = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      let r2 = 0;
+      for (let j = 0; j < d; j++) { const t = (x[j] - this.U[i * d + j]) / this.ls[j]; r2 += t * t; }
+      const r = Math.sqrt(r2);
+      ks[i] = this.s2 * (1 + S5 * r + 5 * r2 / 3) * Math.exp(-S5 * r);
+    }
+    return ks;
+  }
+  predict(u, wantSd = true) {
+    const n = this.n, m = this.m, ks = this.kstar(u), mean = new Float64Array(m);
+    for (let j = 0; j < m; j++) {
+      let s = 0;
+      for (let i = 0; i < n; i++) s += ks[i] * this.alpha[i * m + j];
+      mean[j] = this.mu[j] + this.scale * s;
+    }
+    if (!wantSd) return { mean, sd: NaN };
+    const v = new Float64Array(n);
+    let vv = 0;
+    for (let i = 0; i < n; i++) {
+      let s = ks[i];
+      for (let j = 0; j < i; j++) s -= this.L[i * n + j] * v[j];
+      v[i] = s / this.L[i * n + i]; vv += v[i] * v[i];
+    }
+    const sd = Math.sqrt(Math.max(this.s2 - vv, this.s2 * this.nug)) * this.scale;
+    return { mean, sd };
+  }
+}
+class FieldSur {   // weighted-POD + shared-kernel GP: x = mean + sum_k c_k phi_k
+  constructor(f) {
+    this.shape = f.shape; this.r = f.rank; this.mean = dec(f.mean); this.modes = dec(f.modes); this.gp = new GP(f.gp);
+    this.M = this.mean.length; this.tail = f.pod_tail_rel;
+    this.pn = new Float32Array(this.M);
+    for (let k = 0; k < this.r; k++) for (let p = 0; p < this.M; p++) { const z = this.modes[k * this.M + p]; this.pn[p] += z * z; }
+    for (let p = 0; p < this.M; p++) this.pn[p] = Math.sqrt(this.pn[p]);
+  }
+  predict(u) {
+    const { mean: c, sd } = this.gp.predict(u), x = Float32Array.from(this.mean);
+    for (let k = 0; k < this.r; k++) { const ck = c[k], o = k * this.M; for (let p = 0; p < this.M; p++) x[p] += ck * this.modes[o + p]; }
+    const s = new Float32Array(this.M);
+    for (let p = 0; p < this.M; p++) s[p] = sd * this.pn[p];
+    return { x, s };
+  }
+}
+
+const NAMES = M.names, D7 = NAMES.length;
+const BOX = NAMES.map((k) => M.box[k]);
+const classifier = new GP(M.classifier);
+const REG = {};
+for (const [reg, R] of Object.entries(M.regimes)) {
+  REG[reg] = { scalars: {}, fields: {} };
+  for (const [k, g] of Object.entries(R.scalars)) REG[reg].scalars[k] = new GP(g);
+  for (const [k, f] of Object.entries(R.fields)) REG[reg].fields[k] = new FieldSur(f);
+}
+const meshSur = new FieldSur({ shape: [M.mesh.nv, 2], rank: M.mesh.rank, mean: M.mesh.mean, modes: M.mesh.modes,
+                               gp: M.mesh.gp, pod_tail_rel: 0 });
+const cells = dec(M.mesh.cells), NV = M.mesh.nv, H = M.mesh.H;
+const LUT = {};
+for (const [k, s] of Object.entries(M.cmaps)) { const b = atob(s); LUT[k] = Uint8Array.from(b, (ch) => ch.charCodeAt(0)); }
+const manPts = MAN ? Object.fromEntries(MAN.points.map((p) => [p.i, p])) : {};
+const XMAX = MAN ? MAN.xmax || 1.2 : 1.2;
+
+// ---------------------------------------------------------------- state
+const state = { u: NAMES.map(() => 0.5), regime: "auto", field: null, std: false, play: true, phase: 0 };
+const toPhys = (j, u) => BOX[j][0] + u * (BOX[j][1] - BOX[j][0]);
+const toUnit = (j, x) => (x - BOX[j][0]) / (BOX[j][1] - BOX[j][0]);
+const theta = () => state.u.map((u, j) => toPhys(j, u));
+const reynolds = (t) => t[0] * 2 * t[3] / t[1];
+const fmt = (x, p = 4) => (x === null || x === undefined || !isFinite(x)) ? "–" : (Math.abs(x) >= 1e4 || (Math.abs(x) < 1e-3 && x !== 0) ? x.toExponential(2) : x.toPrecision(p));
+const phi = (z) => 0.5 * (1 + erf(z / Math.SQRT2));
+function erf(x) { const t = 1 / (1 + 0.3275911 * Math.abs(x)); const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x); return x >= 0 ? y : -y; }
+
+// ---------------------------------------------------------------- sliders
+const sl = $("sliders");
+NAMES.forEach((k, j) => {
+  const row = document.createElement("div");
+  row.className = "slider";
+  row.innerHTML = `<label for="s${j}">${k}</label><input type="range" id="s${j}" min="0" max="1" step="0.001"><span class="val" id="v${j}"></span>`;
+  sl.appendChild(row);
+  row.querySelector("input").addEventListener("input", (e) => { state.u[j] = +e.target.value; update(); });
+});
+function syncSliders() {
+  const ext = $("extrap").checked ? 0.25 : 0;
+  NAMES.forEach((k, j) => {
+    const s = $("s" + j);
+    s.min = -ext; s.max = 1 + ext;
+    state.u[j] = Math.min(Math.max(state.u[j], -ext), 1 + ext);
+    s.value = state.u[j];
+    const out = state.u[j] < -1e-9 || state.u[j] > 1 + 1e-9;
+    const v = $("v" + j);
+    v.textContent = fmt(toPhys(j, state.u[j]), 4);
+    v.className = "val" + (out ? " out" : "");
+  });
+}
+$("extrap").addEventListener("change", () => { if (!$("extrap").checked) state.u = state.u.map((u) => Math.min(Math.max(u, 0), 1)); update(); });
+$("centre").addEventListener("click", () => { state.u = NAMES.map(() => 0.5); update(); });
+$("snap").addEventListener("click", () => { const n = nearest(); if (n) { state.u = n.u.slice(); update(); } });
+for (const d of M.design) {
+  const o = document.createElement("option");
+  o.value = d.i;
+  o.textContent = `i=${d.i}  Re=${d.Re.toFixed(1)}  ${d.lam_re > 0 ? "unsteady" : "steady"}${d.suspect ? " (suspect)" : ""}${d.run !== "OK" ? " [" + d.run + "]" : ""}`;
+  $("pick").appendChild(o);
+}
+$("pick").addEventListener("change", (e) => { const d = M.design.find((x) => x.i === +e.target.value); if (d) { state.u = d.u.slice(); update(); } e.target.value = ""; });
+document.querySelectorAll("input[name=reg]").forEach((r) => r.addEventListener("change", (e) => { state.regime = e.target.value; update(); }));
+$("showstd").addEventListener("change", (e) => { state.std = e.target.checked; drawField(); });
+$("play").addEventListener("click", () => { state.play = !state.play; $("play").textContent = state.play ? "❚❚" : "▶"; });
+
+function nearest() {
+  let best = null, bd = Infinity;
+  for (const d of M.design) {
+    if (d.run !== "OK") continue;
+    let s = 0;
+    for (let j = 0; j < D7; j++) s += (d.u[j] - state.u[j]) ** 2;
+    if (s < bd) { bd = s; best = d; }
+  }
+  return best ? Object.assign({ dist: Math.sqrt(bd) }, best) : null;
+}
+
+// ---------------------------------------------------------------- regime
+function criticalRe(u) {   // bisection in Ubar on the classifier mean, over the slider range
+  const ext = $("extrap").checked ? 0.25 : 0, w = u.slice();
+  const f = (x) => { w[0] = x; return classifier.predict(w, false).mean[0]; };
+  let a = -ext, b = 1 + ext, fa = f(a), fb = f(b);
+  if (!(fa < 0 && fb > 0)) return null;
+  for (let it = 0; it < 40; it++) { const m = 0.5 * (a + b); if (f(m) > 0) b = m; else a = m; }
+  const t = w.map((x, j) => toPhys(j, x)); t[0] = toPhys(0, 0.5 * (a + b));
+  return reynolds(t);
+}
+
+// ---------------------------------------------------------------- WebGL field renderer
+const glc = $("gl");
+glc.height = Math.round(glc.width * H / XMAX);
+const gl = glc.getContext("webgl", { antialias: true, preserveDrawingBuffer: true });
+const prog = (() => {
+  const vs = `attribute vec2 pos; attribute float val; uniform vec4 xf; varying float v;
+    void main(){ gl_Position = vec4(pos.x*xf.x+xf.y, pos.y*xf.z+xf.w, 0.0, 1.0); v = val; }`;
+  const fs = `precision highp float; varying float v; uniform sampler2D lut; uniform vec2 rng;
+    void main(){ float t = clamp((v-rng.x)/(rng.y-rng.x), 0.0, 1.0); gl_FragColor = texture2D(lut, vec2(t*255.0/256.0+0.5/256.0, 0.5)); }`;
+  const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw gl.getShaderInfoLog(o); return o; };
+  const p = gl.createProgram();
+  gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p);
+  return p;
+})();
+gl.useProgram(prog);
+const bPos = gl.createBuffer(), bVal = gl.createBuffer(), bIdx = gl.createBuffer();
+gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, bIdx);
+const idx32 = cells instanceof Uint32Array;
+if (idx32) gl.getExtension("OES_element_index_uint");
+gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, cells, gl.STATIC_DRAW);
+const aPos = gl.getAttribLocation(prog, "pos"), aVal = gl.getAttribLocation(prog, "val");
+gl.uniform4f(gl.getUniformLocation(prog, "xf"), 2 / XMAX, -1, 2 / H, -1);
+const tex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, tex);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+const uRng = gl.getUniformLocation(prog, "rng");
+function glDraw(pos, val, cmap, lo, hi) {
+  gl.viewport(0, 0, glc.width, glc.height);
+  gl.clearColor(1, 1, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 256, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, LUT[cmap]);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bPos); gl.bufferData(gl.ARRAY_BUFFER, pos, gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(aPos); gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bVal); gl.bufferData(gl.ARRAY_BUFFER, val, gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(aVal); gl.vertexAttribPointer(aVal, 1, gl.FLOAT, false, 0, 0);
+  gl.uniform2f(uRng, lo, hi);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, bIdx);
+  gl.drawElements(gl.TRIANGLES, cells.length, idx32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, 0);
+}
+function drawColourbar(cmap, lo, hi, label) {
+  const c = $("cbar"), g = c.getContext("2d"), w = c.width, h = c.height, x0 = 40, x1 = w - 40;
+  g.clearRect(0, 0, w, h);
+  const lut = LUT[cmap];
+  for (let x = x0; x < x1; x++) {
+    const t = Math.floor(255 * (x - x0) / (x1 - x0 - 1));
+    g.fillStyle = `rgb(${lut[3 * t]},${lut[3 * t + 1]},${lut[3 * t + 2]})`;
+    g.fillRect(x, 4, 1, 26);
+  }
+  g.fillStyle = "#1d2330"; g.font = "22px system-ui"; g.textAlign = "center";
+  for (let k = 0; k <= 4; k++) { const v = lo + (hi - lo) * k / 4; g.fillText(fmt(v, 3), x0 + (x1 - x0) * k / 4, 56); }
+  g.textAlign = "left"; g.fillText(label, x0, 56 + 0);
+}
+
+// ---------------------------------------------------------------- fields: definitions and evaluation
+const FIELD_DEF = {
+  steady: [
+    { key: "speed", src: "vel", label: "|u| / Ubar", cmap: "viridis", mag: true },
+    { key: "p", src: "p", label: "p / Ubar²", cmap: "coolwarm" },
+    { key: "omega", src: "omega", label: "ω D / Ubar", cmap: "RdBu_r" }],
+  unsteady: [
+    { key: "omega_cycle", src: "omega_cycle", label: "ω D / Ubar, phase-locked cycle (animated)", cmap: "RdBu_r", cycle: true },
+    { key: "speed_mean", src: "vel_mean", label: "mean |u| / Ubar", cmap: "viridis", mag: true },
+    { key: "speed_rms", src: "vel_rms", label: "rms |u| / Ubar", cmap: "magma", mag: true },
+    { key: "omega_mean", src: "omega_mean", label: "mean ω D / Ubar", cmap: "RdBu_r" },
+    { key: "omega_rms", src: "omega_rms", label: "rms ω D / Ubar", cmap: "magma" }],
+};
+let cur = null;   // { reg, def, pos, val (Float32Array or array of phases), std, lo, hi }
+function activeRegime(p) { return state.regime === "auto" ? (p >= 0.5 ? "unsteady" : "steady") : state.regime; }
+function fillFieldSelect(reg) {
+  const sel = $("field"), defs = (FIELD_DEF[reg] || []).filter((d) => REG[reg] && REG[reg].fields[d.src]);
+  const keep = defs.find((d) => d.key === state.field);
+  sel.innerHTML = defs.map((d) => `<option value="${d.key}">${d.label}</option>`).join("");
+  state.field = keep ? keep.key : (defs[0] ? defs[0].key : null);
+  sel.value = state.field || "";
+}
+$("field").addEventListener("change", (e) => { state.field = e.target.value; computeField(); drawField(); });
+
+function computeField() {
+  const reg = cur ? cur.reg : null;
+  if (!reg || !REG[reg]) { cur = null; return; }
+  const def = FIELD_DEF[reg].find((d) => d.key === state.field);
+  if (!def) return;
+  const fs = REG[reg].fields[def.src], { x, s } = fs.predict(state.u);
+  const pos = meshSur.predict(state.u).x;   // the mesh GP reads the geometry dims of u
+  let val, std;
+  if (def.cycle) {
+    const K = fs.shape[0];
+    val = []; std = [];
+    for (let k = 0; k < K; k++) { val.push(x.subarray(k * NV, (k + 1) * NV)); std.push(s.subarray(k * NV, (k + 1) * NV)); }
+  } else if (def.mag) {
+    val = new Float32Array(NV); std = new Float32Array(NV);
+    for (let p = 0; p < NV; p++) {
+      val[p] = Math.hypot(x[2 * p], x[2 * p + 1]); std[p] = Math.hypot(s[2 * p], s[2 * p + 1]);
+    }
+  } else { val = x; std = s; }
+  const lim = M.colour_limits[def.key] || [0, 1];
+  Object.assign(cur, { def, pos, val, std, lo: lim[0], hi: lim[1], K: def.cycle ? val.length : 0, tail: fs.tail });
+}
+function phaseField(arr) {   // linear interpolation between the K stored phases
+  const K = arr.length, f = state.phase * K, k0 = Math.floor(f) % K, k1 = (k0 + 1) % K, w = f - Math.floor(f);
+  const out = new Float32Array(NV), a = arr[k0], b = arr[k1];
+  for (let p = 0; p < NV; p++) out[p] = (1 - w) * a[p] + w * b[p];
+  return out;
+}
+function drawField() {
+  if (!cur || !cur.def) { gl.clearColor(1, 1, 1, 1); gl.clear(gl.COLOR_BUFFER_BIT); return; }
+  const d = cur.def;
+  let v = d.cycle ? phaseField(state.std ? cur.std : cur.val) : (state.std ? cur.std : cur.val);
+  let lo = cur.lo, hi = cur.hi, cmap = d.cmap, label = d.label;
+  if (state.std) {
+    let mx = 0;
+    const all = d.cycle ? cur.std : [cur.std];
+    for (const a of all) for (let p = 0; p < a.length; p++) mx = Math.max(mx, a[p]);
+    lo = 0; hi = mx || 1; cmap = "magma"; label = "GP std of " + d.label;
+  }
+  glDraw(cur.pos, v, cmap, lo, hi);
+  drawColourbar(cmap, lo, hi, "");
+  $("playbox").hidden = !d.cycle;
+  $("phase").textContent = d.cycle ? state.phase.toFixed(2) : "";
+  $("fieldnote").textContent = `POD truncation ≈ ${(100 * cur.tail).toFixed(1)} % (relative, training set)`;
+}
+let last = performance.now();
+function tick(t) {
+  if (cur && cur.def && cur.def.cycle && state.play) {
+    state.phase = (state.phase + (t - last) / 2000) % 1;   // one shedding period per 2 s
+    drawField();
+  }
+  last = t;
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+// ---------------------------------------------------------------- QoI table, solver panel
+const QLABEL = { cd: "C<sub>D</sub>", cl: "C<sub>L</sub>", dp: "Δp", La: "L<sub>a</sub> (recirculation)",
+  St: "St", cd_mean: "mean C<sub>D</sub>", cl_rms: "rms C<sub>L</sub>", cl_amp: "C<sub>L</sub> amplitude", dp_mean: "mean Δp" };
+function qoiTable(reg, near) {
+  const R = REG[reg];
+  if (!R) { $("qoi").innerHTML = `<tr><td>no ${reg} model</td></tr>`; return; }
+  const np = near && manPts[near.i] && manPts[near.i].regime === reg ? manPts[near.i].qoi : null;
+  let h = "<tr><th></th><th>GP mean</th><th>± 2σ</th><th>LOO Q²</th><th>run i=" + (near ? near.i : "–") + "</th></tr>";
+  for (const [k, gp] of Object.entries(R.scalars)) {
+    const p = gp.predict(state.u);
+    h += `<tr><td>${QLABEL[k] || k}</td><td>${fmt(p.mean[0])}</td><td>${fmt(2 * p.sd, 2)}</td><td>${fmt(gp.loo, 4)}</td><td>${np ? fmt(np[k]) : "–"}</td></tr>`;
+  }
+  $("qoi").innerHTML = h;
+}
+function solverPanel(near) {
+  const el = $("solver");
+  if (!near) { el.innerHTML = "<div class='note'>no run</div>"; return; }
+  const p = manPts[near.i];
+  const head = `<div class="kv"><div>run</div><div>i=${near.i}, ${p ? p.regime : (near.lam_re > 0 ? "unsteady" : "steady")}, Re=${near.Re.toFixed(1)}, distance ${near.dist.toFixed(3)} (unit cube)${near.suspect ? " <b style='color:var(--bad)'>suspect run</b>" : ""}</div></div>`;
+  if (!MAN) { el.innerHTML = head + "<div class='note'>No manifest.js: run tools/render_campaign.py, then export_viewer_model.py again, to see the solver images here.</div>"; return; }
+  if (!p) { el.innerHTML = head + "<div class='note'>no images for this run</div>"; return; }
+  const a = p.assets || {};
+  let h = head;
+  if (a.cycle_omega) h += `<img src="${a.cycle_omega}" alt="vorticity cycle (solver)">`;
+  if (a.fields || a.history) h += `<div class="pair">${a.fields ? `<img src="${a.fields}" alt="fields">` : ""}${a.history ? `<img src="${a.history}" alt="force history">` : ""}</div>`;
+  el.innerHTML = h;
+}
+
+// ---------------------------------------------------------------- design map with regime shading
+const axes = NAMES.concat(["Re"]);
+for (const id of ["ax", "ay"]) $(id).innerHTML = axes.map((k, j) => `<option value="${j}">${k}</option>`).join("");
+$("ax").value = 0; $("ay").value = NAMES.indexOf("aspect");
+$("ax").addEventListener("change", drawMini); $("ay").addEventListener("change", drawMini);
+let miniCache = null;
+function coordOf(d, a) { return a < D7 ? d.u[a] : null; }
+function drawMini() {
+  const c = $("mini"), g = c.getContext("2d"), W = c.width, pad = 46, ax = +$("ax").value, ay = +$("ay").value;
+  g.clearRect(0, 0, W, W);
+  const ext = $("extrap").checked ? 0.25 : 0;
+  // axis ranges in unit coords (Re axis: data range)
+  const reVals = M.design.map((d) => d.Re), reLo = Math.min(...reVals), reHi = Math.max(...reVals);
+  const rng = (a) => a < D7 ? [-ext, 1 + ext] : [reLo, reHi];
+  const [x0, x1] = rng(ax), [y0, y1] = rng(ay);
+  const sx = (v) => pad + (v - x0) / (x1 - x0) * (W - 2 * pad), sy = (v) => W - pad - (v - y0) / (y1 - y0) * (W - 2 * pad);
+  const val = (d, a) => a < D7 ? d.u[a] : d.Re;
+  // shading: classifier mean over the plane (only when both axes are parameters)
+  if (ax < D7 && ay < D7 && ax !== ay) {
+    const N = 48, img = g.createImageData(W, W), cw = (W - 2 * pad) / N, grid = new Float64Array((N + 1) * (N + 1));
+    const w = state.u.slice();
+    for (let iy = 0; iy <= N; iy++) for (let ix = 0; ix <= N; ix++) {
+      w[ax] = x0 + (x1 - x0) * ix / N; w[ay] = y0 + (y1 - y0) * iy / N;
+      grid[iy * (N + 1) + ix] = classifier.predict(w, false).mean[0];
+    }
+    for (let py = pad; py < W - pad; py++) for (let px = pad; px < W - pad; px++) {
+      const fx = (px - pad) / cw, fy = (W - pad - py) / cw, ix = Math.min(N - 1, Math.floor(fx)), iy = Math.min(N - 1, Math.floor(fy));
+      const tx = fx - ix, ty = fy - iy, G = (i, j) => grid[j * (N + 1) + i];
+      const v = (1 - tx) * (1 - ty) * G(ix, iy) + tx * (1 - ty) * G(ix + 1, iy) + (1 - tx) * ty * G(ix, iy + 1) + tx * ty * G(ix + 1, iy + 1);
+      const o = 4 * (py * W + px), un = v > 0, edge = Math.abs(v) < 0.025;
+      const col = edge ? [40, 40, 40, 200] : un ? [221, 107, 32, 40] : [43, 108, 176, 40];
+      img.data[o] = col[0]; img.data[o + 1] = col[1]; img.data[o + 2] = col[2]; img.data[o + 3] = col[3];
+    }
+    g.putImageData(img, 0, 0);
+  }
+  // box outline (unit cube)
+  if (ext && ax < D7 && ay < D7) { g.strokeStyle = "#999"; g.setLineDash([4, 4]); g.strokeRect(sx(0), sy(1), sx(1) - sx(0), sy(0) - sy(1)); g.setLineDash([]); }
+  g.strokeStyle = "#444"; g.strokeRect(pad, pad, W - 2 * pad, W - 2 * pad);
+  // points
+  const pts = [];
+  for (const d of M.design) {
+    const X = sx(val(d, ax)), Y = sy(val(d, ay));
+    pts.push([X, Y, d]);
+    g.beginPath(); g.arc(X, Y, 6, 0, 2 * Math.PI);
+    g.fillStyle = d.run !== "OK" ? "#aaa" : (d.lam_re > 0 ? "#dd6b20" : "#2b6cb0"); g.fill();
+    if (d.suspect) { g.lineWidth = 3; g.strokeStyle = "#c53030"; g.stroke(); g.lineWidth = 1; }
+  }
+  // current point
+  const t = theta(), cu = { u: state.u, Re: reynolds(t) }, X = sx(val(cu, ax)), Y = sy(val(cu, ay));
+  g.strokeStyle = "#c53030"; g.lineWidth = 3;
+  g.beginPath(); g.moveTo(X - 12, Y); g.lineTo(X + 12, Y); g.moveTo(X, Y - 12); g.lineTo(X, Y + 12); g.stroke(); g.lineWidth = 1;
+  // labels
+  g.fillStyle = "#1d2330"; g.font = "22px system-ui"; g.textAlign = "center";
+  const lab = (a, v) => a < D7 ? fmt(toPhys(a, v), 3) : fmt(v, 3);
+  g.fillText(axes[ax], W / 2, W - 6);
+  g.fillText(lab(ax, x0), pad, W - pad + 22); g.fillText(lab(ax, x1), W - pad, W - pad + 22);
+  g.save(); g.translate(16, W / 2); g.rotate(-Math.PI / 2); g.fillText(axes[ay], 0, 0); g.restore();
+  g.textAlign = "right"; g.fillText(lab(ay, y0), pad - 4, W - pad); g.fillText(lab(ay, y1), pad - 4, pad + 16);
+  miniCache = pts;
+}
+$("mini").addEventListener("click", (e) => {
+  if (!miniCache) return;
+  const r = e.target.getBoundingClientRect(), k = e.target.width / r.width, x = (e.clientX - r.left) * k, y = (e.clientY - r.top) * k;
+  let best = null, bd = 400;
+  for (const [X, Y, d] of miniCache) { const s = (X - x) ** 2 + (Y - y) ** 2; if (s < bd) { bd = s; best = d; } }
+  if (best) { state.u = best.u.slice(); update(); }
+});
+
+// ---------------------------------------------------------------- main update
+function update() {
+  syncSliders();
+  const t = theta(), re = reynolds(t), out = state.u.some((u) => u < -1e-9 || u > 1 + 1e-9);
+  $("re").textContent = re.toFixed(1);
+  $("outbox").hidden = !out;
+  const c = classifier.predict(state.u), lam = c.mean[0], p = phi(lam / Math.max(c.sd, 1e-12));
+  $("lam").textContent = `${fmt(lam, 3)} ± ${fmt(2 * c.sd, 2)} (2σ)`;
+  $("punst").textContent = p.toFixed(3);
+  const rc = criticalRe(state.u);
+  $("rec").textContent = rc ? `${rc.toFixed(1)} (Re − Re_c = ${(re - rc).toFixed(1)})` : "no crossing in the Ubar range";
+  const reg = activeRegime(p);
+  $("regbadge").textContent = reg + (state.regime === "auto" ? "" : " (forced)");
+  $("regbadge").className = "badge " + reg;
+  $("onsetwarn").hidden = !(p > 0.05 && p < 0.95);
+  const pred = p >= 0.5 ? "unsteady" : "steady";
+  $("forcewarn").hidden = state.regime === "auto" || state.regime === pred;
+  $("forcewarn").textContent = `The classifier predicts ${pred} flow here: the ${state.regime} model is extrapolating outside its regime.`;
+  const near = nearest();
+  $("nearest").textContent = near ? `i=${near.i} (distance ${near.dist.toFixed(3)})` : "–";
+  if (!cur || cur.reg !== reg) { cur = { reg }; fillFieldSelect(reg); } else cur.reg = reg;
+  computeField(); drawField(); qoiTable(reg, near); solverPanel(near); drawMini();
+}
+
+$("meta").textContent = `model ${M.created} · ${M.design.length} design points · ` +
+  Object.entries(M.regimes).map(([k, r]) => `${r.ids.length} ${k} runs`).join(" · ") +
+  (MAN ? ` · images from ${MAN.created}` : " · no images (manifest.js missing)") + " · fields dimensionless: " + M.nondim;
+$("notes").innerHTML = M.notes.map((s) => "• " + s).join("<br>") +
+  "<br>• Prediction drawn on the predicted (morphed) mesh; the obstacle is the hole in the mesh.";
+update();
+})();
+</script>
+</body>
+</html>

@@ -21,5 +21,5 @@ docs/theory/theory_v2.log
 # build artefacts and default solver output
 *.egg-info/
 runs/
-campaign/
+# campaign/
 runs_smoke/
