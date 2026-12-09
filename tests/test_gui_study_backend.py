@@ -175,6 +175,7 @@ def test_failures_are_counted(tmp_path):
     assert int(ds.valid().sum()) == ds.n - expected_fails
 
 
+@pytest.mark.slow
 def test_cylinder_campaign_smoke(tmp_path):
     store_dir = str(tmp_path / "cyl_smoke")
     rows = bs.default_param_rows("cylinder", mode="steady", include_geometry=False)
