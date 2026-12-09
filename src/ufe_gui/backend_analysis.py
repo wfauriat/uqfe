@@ -102,29 +102,43 @@ def _valid_scalar_matrix(ds: Dataset, outputs: list[str]) -> tuple[np.ndarray, n
     return np.asarray(ds.U[ok], dtype=float), Y_all[ok], n_used, n_total, ds.failures()
 
 
-def _make_scalar_factory(cfg: dict[str, Any], space: ParamSpace):
+class _ScalarFactory:
+    """Picklable zero-argument surrogate factory (required for FieldSurrogate across spawned ProcessJobs)."""
+
+    def __init__(self, cfg: dict[str, Any], space_cfg: dict[str, Any]) -> None:
+        self.cfg = dict(cfg)
+        self.space_cfg = dict(space_cfg)
+
+    def __call__(self):
+        cfg = self.cfg
+        kind = str(cfg.get("kind", "gp")).lower()
+        if kind == "gp":
+            kernel = str(cfg.get("kernel", "matern52"))
+            nv = cfg.get("noise_variance", 0.0)
+            noise_var: float | str = "learn" if str(nv) == "learn" else float(nv)
+            return GaussianProcess(
+                kernel=kernel,
+                noise_variance=noise_var,
+                shared_kernel=bool(cfg.get("shared_kernel", True)),
+                n_restarts=int(cfg.get("n_restarts", 3)),
+                seed=int(cfg.get("seed", 0)),
+            )
+        if kind == "pce":
+            space = ParamSpace.from_config(self.space_cfg)
+            return PolynomialChaos(
+                degree=int(cfg.get("degree", 4)),
+                basis=cfg.get("basis") or default_pce_basis(space),
+                q=float(cfg.get("q", 1.0)),
+                method=str(cfg.get("method", "ls")),
+            )
+        raise ValueError(f"unknown scalar surrogate kind {kind!r}")
+
+
+def _make_scalar_factory(cfg: dict[str, Any], space: ParamSpace) -> _ScalarFactory:
     kind = str(cfg.get("kind", "gp")).lower()
-    if kind == "gp":
-        kernel = str(cfg.get("kernel", "matern52"))
-        nv = cfg.get("noise_variance", 0.0)
-        noise_var: float | str = "learn" if str(nv) == "learn" else float(nv)
-        shared = bool(cfg.get("shared_kernel", True))
-        n_restarts = int(cfg.get("n_restarts", 3))
-        seed = int(cfg.get("seed", 0))
-        return lambda: GaussianProcess(
-            kernel=kernel,
-            noise_variance=noise_var,
-            shared_kernel=shared,
-            n_restarts=n_restarts,
-            seed=seed,
-        )
-    if kind == "pce":
-        degree = int(cfg.get("degree", 4))
-        basis = cfg.get("basis") or default_pce_basis(space)
-        q = float(cfg.get("q", 1.0))
-        method = str(cfg.get("method", "ls"))
-        return lambda: PolynomialChaos(degree=degree, basis=basis, q=q, method=method)
-    raise ValueError(f"unknown scalar surrogate kind {kind!r}")
+    if kind not in ("gp", "pce"):
+        raise ValueError(f"unknown scalar surrogate kind {kind!r}")
+    return _ScalarFactory(cfg, space.to_config())
 
 
 # ---------------------------------------------------------------------------------------------------------------------

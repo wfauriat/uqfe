@@ -1,8 +1,10 @@
-# `ufe_gui`: desktop GUI for the `ufe` solver (Phase 1)
+# `ufe_gui`: desktop GUI for `ufe` and `uqkit` (Phases 1–2)
 
-A PySide6 front end for the owned solver. Phase 1 covers a single case: set it up, check its mesh, run it, and look
-at the results. Campaigns, surrogates and sensitivity (Phase 2), and calibration and robust optimisation (Phase 3)
-come later.
+A PySide6 front end for the owned 2D finite-element flow solver `ufe` and the solver-independent UQ library `uqkit`.
+Phase 1 covers a single solver run (**1 Case**, **2 Run and fields**). Phase 2 adds **3 Campaign** and
+**4 Surrogates and sensitivity**. Phase 3 (calibration, robust optimisation) comes next.
+
+The GUI adds **no numerical method**: every number comes from `ufe` or `uqkit`, invoked through Qt-free backend modules.
 
 ## Install and launch
 
@@ -20,57 +22,84 @@ libfontconfig1 libdbus-1-3`).
 
 | Tab | Content |
 |---|---|
-| **1 Case** | Presets (DFG 2D-1 steady, DFG 2D-2 von Kármán). Mesh level and curved or straight obstacle cells. Geometry: centre, area-equivalent radius, ellipse aspect and angle, channel size. Physics: ν, Ubar, inflow tilt, ramp. Solver: IPCS (dt with a *Suggest* button, T, phase-invariant statistics window, limit-cycle phases, snapshots) or steady Newton (leading eigenvalues, exact sensitivities). Live derived quantities: Re, regime hint, number of steps, run identity (config hash), and a warning when a value leaves the verified range. Mesh preview with the morphing quality report (angles, Jacobian ratios); an invalid geometry shows `MESH_FAIL`, never a crash. |
-| **2 Run and fields** | Run and Stop, progress with ETA, live C_D, C_L and Δp history. Summary table with every value the runner reports, and the failure status and message when a run fails (`CFL_BLOWUP`, `MESH_FAIL`, `NO_CONVERGENCE`, ...). Field viewer: steady \|u\| with streamlines, pressure, vorticity, eigenmodes. Unsteady: mean and RMS fields, harmonic amplitudes, the **phase-locked limit cycle** (animated, one colour scale for all phases) and raw snapshots. Region zoom, mesh overlay, Matplotlib toolbar (zoom, pan, save PNG). |
-| File menu | Open or save a case (`.json`, the solver's own `RunConfig` format: `python -m ufe run case.json` runs the same thing). Open or save a run (`.npz`, see below). Default folder: `runs/gui/`. |
+| **1 Case** | Presets (DFG 2D-1 steady, DFG 2D-2 von Kármán). Mesh level and curved or straight obstacle cells. Geometry: centre, area-equivalent radius, ellipse aspect and angle, channel size. Physics: ν, Ubar, inflow tilt, ramp. Solver: IPCS (dt with a *Suggest* button, T, phase-invariant statistics window, limit-cycle phases, snapshots) or steady Newton (leading eigenvalues, exact sensitivities). Live derived quantities: Re, regime hint, number of steps, run identity (config hash), and a warning when a value leaves the verified range. Mesh preview with morphing quality report (`MESH_FAIL` as data). |
+| **2 Run and fields** | Run and Stop, progress with ETA, live C_D, C_L and Δp history. Summary table and failure status (`CFL_BLOWUP`, `MESH_FAIL`, `NO_CONVERGENCE`, ...). Field viewer: steady \|u\| with streamlines, pressure, vorticity, eigenmodes; unsteady mean/RMS, harmonics, animated limit cycle and raw snapshots. |
+| **3 Campaign** | Configure a `CylinderModel` (steady/unsteady, mesh level, stability eigenvalues, unsteady `T`/`t_avg`/`dt`, scalar/field outputs) or a solver-free test model (`IshigamiModel`, `SyntheticFieldModel`, optionally wrapped in `FlakyModel`). Edit the parameter space in physical units (`Uniform`, `Normal`, `LogNormal`, `TruncNormal`; inactive rows become fixed values), check geometry box corners for `MESH_FAIL` and Hopf-straddling Re ranges, preview designs (`Sobol`, `LatinHypercube`, `Halton`, `MonteCarlo`, `MorrisTrajectories`) with `uqkit.design.describe` metrics, estimate cost (table or nominal pilot run), run a resumable `Study` in a spawned child process with `LocalPoolExecutor`, inspect finished points in a virtual `QTableView` (filter by status, export CSV, import `campaign/design_stability.csv`), and open any row in Tab 1 as a single run. |
+| **4 Surrogates and sensitivity** | Fit scalar surrogates (`GaussianProcess`, `PolynomialChaos`) with `kfold` or `loo` CV, traffic-light Q² table, parity plot with ±2σ bars by fold, and optional regime splitting (e.g. `stable` vs `unstable`). Interactive 20 Hz **Slice explorer** in physical units with training-band overlay. Fit POD + GP `FieldSurrogate` with cumulative energy curve, W-norm k-fold CV, `error_budget()` (truncation vs regression), and live predicted field + std viewer (with cycle animation). Global sensitivity: GP `sobol` (with bootstrap CIs), analytic `pce_sobol` side-by-side, given-data `hsic`, `morris` (on dataset trajectories or surrogate), and `field_sobol` per-parameter spatial maps + aggregated indices. Reproducible pickle-free JSON save/load that refits and verifies CV metrics (1e-8 relative tolerance). |
+| File menu | Open or save a case (`.json`, `RunConfig`), open or save a run (`.npz`, `RunBundle`). Default folder: `runs/gui/`. |
 
-![Case tab](gui/1_case_dfg2d2.png)
-![Unsteady run: limit-cycle vorticity](gui/6_unsteady_vorticity_cycle.png)
+### Tab 3 — Campaign
 
-More screenshots in [`docs/gui/`](gui/). To regenerate them (this also checks the whole GUI end to end, with real runs:
-about 2 min):
+* **`uqkit` / `ufe` calls**: `ufe.uq.CylinderModel` (`default_space`, `run_config`), `uqkit.core` (`ParamSpace`,
+  `Dataset`, `DatasetStore`, `Status`), `uqkit.design` (`Sobol`, `LatinHypercube`, `Halton`, `MonteCarlo`,
+  `MorrisTrajectories`, `describe`), `uqkit.exec` (`Study`, `LocalPoolExecutor`, `SerialExecutor`), `uqkit.testing`
+  (`IshigamiModel`, `SyntheticFieldModel`, `FlakyModel`).
+* **Resumability & cancellation**: runs execute inside a spawned `ProcessJob` (`os.setsid()` + `SIGTERM`/`SIGKILL`
+  process-group teardown). Cancelling terminates all pool workers cleanly with at most one chunk lost; re-running
+  against the same store continues from the last committed chunk. Config mismatches list differing keys and never
+  overwrite the store.
+* **Known limits**: `campaign/design_stability.csv` imports as a scalar-only dataset unless per-run `fields.npz`
+  directories exist on disk.
+
+![Campaign running](gui/9_campaign_running.png)
+![Campaign dataset table](gui/10_campaign_dataset.png)
+
+### Tab 4 — Surrogates and sensitivity
+
+* **`uqkit` calls**: `uqkit.surrogate` (`GaussianProcess`, `PolynomialChaos`, `FieldSurrogate`), `uqkit.reduce`
+  (`FieldPCA`), `uqkit.validation` (`kfold`, `loo`), `uqkit.sensitivity` (`sobol`, `pce_sobol`, `hsic`, `morris`,
+  `field_sobol`), `uqkit.design.morris_effects`.
+* **Failures are data**: non-OK rows are excluded from every fit and sensitivity run, and the dropped count and
+  per-status breakdown are displayed on screen and saved in `analysis.json`.
+* **Known limits**: active subspace with exact `model.gradient` is not yet exposed in Tab 4; large `n` HSIC is
+  O(n²) as in `uqkit`.
+
+![Surrogate CV and parity](gui/12_surrogate_cv_parity.png)
+![Slice explorer](gui/13_surrogate_slices.png)
+![Sobol sensitivity](gui/14_sensitivity_sobol.png)
+![Field Sobol map](gui/15_sensitivity_field_sobol.png)
+
+More screenshots (including Phase 1 and dark-theme checks) live in [`docs/gui/`](gui/). To regenerate them:
 
 ```bash
-QT_QPA_PLATFORM=offscreen uv run python tools/gui_screenshots.py --out docs/gui
+QT_QPA_PLATFORM=offscreen uv run python tools/gui_screenshots.py --out docs/gui --phase all
 ```
 
 ## Design
 
 ```
 src/ufe_gui/
-├── backend.py    Qt-free; the only GUI module that imports ufe. Form values -> RunConfig, derived quantities,
-│                 mesh preview, RunJob (solver in a child process), RunBundle (saveable result + field catalogue)
-├── case_tab.py   form <-> RunConfig (fields the form does not show are kept), mesh preview in a QThread
-├── run_tab.py    run control, live forces, summary, FieldViewer (static and animated fields)
-├── canvas.py     Matplotlib canvas + toolbar following the theme
-├── theme.py      light / dark Fusion palettes (auto-detected)
-└── app.py        main window, menus, log panel, `ufe-gui` entry point
+├── backend.py            Qt-free; RunConfig, mesh preview, ProcessJob & RunJob (spawn, orphan-free cancel), RunBundle
+├── backend_study.py      Qt-free; model factory, ParamSpace editing, design catalogue, StudyJob, PilotJob, dataset I/O
+├── backend_analysis.py   Qt-free; GP/PCE & FieldSurrogate fits, CV, slices, Sobol/PCE/HSIC/Morris/FieldSobol, JSON I/O
+├── state.py              AppState(QObject): session state shared across tabs
+├── widgets.py            Shared widgets: ProgressStrip, ResultTable, ParamTable, SliderPanel, CornerPlot
+├── case_tab.py           Tab 1: form <-> RunConfig, mesh preview in QThread
+├── run_tab.py            Tab 2: run control, live forces, summary, FieldViewer
+├── campaign_tab.py       Tab 3: campaign builder, StudyJob runner, QTableView dataset browser
+├── surrogate_tab.py      Tab 4: surrogates, CV parity, slice explorer, FieldMapPanel, sensitivity
+├── canvas.py             Matplotlib canvas + toolbar following the theme
+├── theme.py              Light / dark Fusion palettes (auto-detected)
+└── app.py                MainWindow, menus, log dock, `ufe-gui` entry point
 ```
 
-* **Runs in a separate process** (`multiprocessing`, spawn). An unsteady run takes 50 s to 10 min of Numba and
-  sparse-solver time: in a thread it would freeze the window and could not be stopped. Stop kills the process.
-  Progress comes from the one change to the solver core: an optional `callback` argument of `ufe.runner.run`, which
-  sends plain dicts (`setup`, then `step` about 400 times per run). It cannot change the run.
-* **The form never loses information**: loading a case and reading it back gives the same config hash (tested for
-  both presets), and values outside the advisory ranges are kept with a warning, not clamped.
-* **Run bundle** (`ufe_gui.bundle/1`): one compressed `.npz`, no pickles: JSON metadata (config, status, summary),
-  histories, fields, snapshots, mesh points and cells, eigenvalues and eigenmodes. Readable with plain numpy.
-  Phase 1 does not use the solver's on-disk run cache (`out_dir`), because reloading from it drops snapshots and
-  eigenmodes.
+* **Layering**: only `backend*.py` modules import `ufe` or `uqkit`; tab modules and `widgets.py`/`state.py` never do,
+  and backend modules never import `PySide6`.
+* **Nothing slow on the GUI thread**: solver runs, campaigns, pilot runs, surrogate fits + CV, and sensitivity runs all
+  execute in spawned child processes via `ProcessJob` with progress and hard orphan-free cancel.
+* **Reproducible, pickle-free persistence**: `RunBundle` uses compressed `.npz` + JSON; campaigns use `DatasetStore`;
+  Tab 4 saves `analysis.json` (store path, hashes, configs, seeds, CV metrics, sensitivity indices) and refits + checks
+  CV metrics to 1e-8 relative tolerance on load.
 
 ## Tests
 
-`tests/test_gui_backend.py` (no Qt): presets and derived quantities, mesh failure as data, a steady run in the child
-process, bundle round trip, progress and cancel, a failed run reported with its status, animated field views.
-`tests/test_gui_app.py` (offscreen Qt): form round trip and warnings, `MESH_FAIL` preview, a real run through the Run
-button, then save and reload, Stop, animation controls, theme switch. The Qt tests are **skipped with the reason
-shown** when PySide6 or the Qt system libraries are missing; `UFE_REQUIRE_GUI=1` turns that skip into a failure.
-
-## Known limits (Phase 1)
-
-* One run at a time; no queue, no run history panel (use Save run).
-* The *Suggest* time step scales the verified DFG 2D-2 values (level0 5e-4, level1 3.5e-4, level2 2.5e-4 at Ubar = 1)
-  by 1/Ubar and R/0.05. It is a guide, not a guarantee; a blow-up is reported as `CFL_BLOWUP` with its time.
-* The steady solver reports no per-iteration progress (busy indicator only).
-* Dark theme: the Matplotlib toolbar icons stay dark (hard to see); the plots themselves follow the theme.
-* Only checked offscreen (screenshots) in a Linux VM; real-desktop details (HiDPI, Wayland) still need a check.
+* `tests/test_gui_backend.py` (Qt-free): Phase 1 presets, mesh preview, `RunJob`, `RunBundle`.
+* `tests/test_gui_process_job.py` (Qt-free + offscreen Qt): `ProcessJob` progress/error/crash/orphan-free cancel,
+  `AppState`, shared widgets.
+* `tests/test_gui_study_backend.py` (Qt-free): `StudyJob` Ishigami resumability, orphan-free cancel, `FlakyModel`
+  failure accounting, `campaign/design_stability.csv` import, `CylinderModel.run_config`, `Study.run` progress hook,
+  and `@pytest.mark.slow` steady cylinder campaign smoke test.
+* `tests/test_gui_analysis_backend.py` (Qt-free): PCE & GP Sobol against `ishigami_exact()`, `FieldSurrogate` CV Q²,
+  HSIC, Morris, regime split, JSON save/load verification.
+* `tests/test_gui_app.py`, `tests/test_gui_campaign_tab.py`, `tests/test_gui_surrogate_tab.py` (offscreen Qt):
+  skipped with reason when PySide6 / Qt libs are absent; `UFE_REQUIRE_GUI=1` turns skips into failures.

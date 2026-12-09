@@ -26,6 +26,7 @@ from ufe_gui.campaign_tab import CampaignTab
 from ufe_gui.case_tab import CaseTab
 from ufe_gui.run_tab import RunTab
 from ufe_gui.state import AppState
+from ufe_gui.surrogate_tab import SurrogateTab
 from ufe_gui.theme import apply_theme, detect_dark
 
 __all__ = ["MainWindow", "main"]
@@ -42,10 +43,12 @@ class MainWindow(QMainWindow):
         self.case_tab = CaseTab()
         self.run_tab = RunTab()
         self.campaign_tab = CampaignTab(self.state)
+        self.surrogate_tab = SurrogateTab(self.state)
         self.tabs = QTabWidget()
         self.tabs.addTab(self.case_tab, "1  Case")
         self.tabs.addTab(self.run_tab, "2  Run and fields")
         self.tabs.addTab(self.campaign_tab, "3  Campaign")
+        self.tabs.addTab(self.surrogate_tab, "4  Surrogates and sensitivity")
         self.setCentralWidget(self.tabs)
 
         self.log_view = QPlainTextEdit()
@@ -56,7 +59,7 @@ class MainWindow(QMainWindow):
         dock.setWidget(self.log_view)
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, dock)
 
-        for w in (self.case_tab, self.run_tab, self.campaign_tab):
+        for w in (self.case_tab, self.run_tab, self.campaign_tab, self.surrogate_tab):
             w.log.connect(self.log)
         self.case_tab.run_requested.connect(self.start_run)
         self.run_tab.rerun_requested.connect(lambda: self.start_run(self.case_tab.config()))
@@ -116,6 +119,7 @@ class MainWindow(QMainWindow):
         self.run_tab._draw_forces()
         self.run_tab.viewer.redraw()
         self.campaign_tab.redraw_plots()
+        self.surrogate_tab.redraw_plots()
 
     # -- actions ------------------------------------------------------------------------------------------------
     def log(self, text: str) -> None:
@@ -193,6 +197,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, ev) -> None:  # noqa: N802 - Qt override
         self.run_tab.stop()
         self.campaign_tab.stop()
+        self.surrogate_tab.stop()
         super().closeEvent(ev)
 
 
