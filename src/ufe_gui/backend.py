@@ -8,11 +8,14 @@ catalogue of plottable fields (:meth:`RunBundle.field_views`).  Everything here 
 
 from __future__ import annotations
 
+import importlib
 import json
 import math
 import multiprocessing as mp
 import os
 import queue
+import signal
+import sys
 import time
 import traceback
 from dataclasses import dataclass, field
@@ -38,6 +41,7 @@ __all__ = [
     "FieldView",
     "MeshPreview",
     "ParamInfo",
+    "ProcessJob",
     "RunBundle",
     "RunJob",
     "derived_quantities",
@@ -309,39 +313,64 @@ class RunBundle:
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# Running the solver in a separate process
+# Running jobs in a separate process (spawn)
 # ---------------------------------------------------------------------------------------------------------------------
-def _child(cfg_json: str, q) -> None:          # pragma: no cover - runs in the child process
-    for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
-        os.environ.setdefault(v, "1")
-    try:
-        from ufe.runner import run
+_THREAD_ENV_VARS = (
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "VECLIB_MAXIMUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+)
 
-        cfg = RunConfig.from_json(cfg_json)
-        res = run(cfg, callback=lambda ev: q.put(("progress", ev)))
-        q.put(("done", RunBundle.from_result(res)))
+
+def _process_job_child(target: str, payload: Any, q) -> None:  # pragma: no cover - runs in child process
+    for v in _THREAD_ENV_VARS:
+        os.environ.setdefault(v, "1")
+    if hasattr(os, "setsid"):
+        try:
+            os.setsid()
+        except OSError:
+            pass
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        mod_name, _, attr_name = target.rpartition(".")
+        if not mod_name or not attr_name:
+            raise ValueError(f"target must be a dotted import path, got {target!r}")
+        mod = importlib.import_module(mod_name)
+        fn = getattr(mod, attr_name)
+        res = fn(payload, lambda ev: q.put(("progress", ev)))
+        q.put(("done", res))
+    except SystemExit:
+        raise
     except BaseException:  # noqa: BLE001 - reported to the parent, never lost
         q.put(("error", traceback.format_exc()))
 
 
-class RunJob:
-    """One solver run in a child process (``spawn``): non-blocking :meth:`poll`, hard :meth:`cancel`.
+class ProcessJob:
+    """Generic background job in a spawned child process: non-blocking :meth:`poll`, orphan-free :meth:`cancel`.
 
-    States: ``running`` -> ``done`` (``bundle`` set; the run itself may still have a failure status),
-    ``error`` (exception outside the solver, ``error`` holds the traceback), ``cancelled``, or ``crashed`` (the child
-    died without reporting, e.g. out of memory)."""
+    ``target`` is the dotted import path of a top-level, Qt-free function ``fn(payload, emit) -> result``.
+    States: ``idle`` -> ``running`` -> ``done`` (``result`` set), ``error`` (traceback in ``error``),
+    ``cancelled``, or ``crashed`` (child exited without reporting).
+    """
 
-    def __init__(self, cfg: RunConfig) -> None:
-        self.cfg = cfg
+    def __init__(self, target: str, payload: Any) -> None:
+        self.target = target
+        self.payload = payload
         self.state = "idle"
-        self.bundle: RunBundle | None = None
+        self.result: Any = None
         self.error = ""
         self.t_start = 0.0
         ctx = mp.get_context("spawn")
         self._q = ctx.Queue()
-        self._p = ctx.Process(target=_child, args=(cfg.to_json(), self._q), daemon=True)
+        self._p = ctx.Process(target=_process_job_child, args=(target, payload, self._q), daemon=False)
 
-    def start(self) -> RunJob:
+    @property
+    def pid(self) -> int | None:
+        return self._p.pid
+
+    def start(self) -> ProcessJob:
         self.t_start = time.time()
         self._p.start()
         self.state = "running"
@@ -353,7 +382,7 @@ class RunJob:
 
     def poll(self) -> list[dict[str, Any]]:
         """Drain pending messages; return the progress events (the final state is in ``state``)."""
-        events = []
+        events: list[dict[str, Any]] = []
         if self.state != "running":
             return events
         while True:
@@ -364,7 +393,7 @@ class RunJob:
             if kind == "progress":
                 events.append(payload)
             elif kind == "done":
-                self.bundle, self.state = payload, "done"
+                self.result, self.state = payload, "done"
             else:
                 self.error, self.state = payload, "error"
         if self.state != "running":
@@ -373,12 +402,12 @@ class RunJob:
             try:                                     # last message may have arrived after the liveness check
                 kind, payload = self._q.get(timeout=1.0)
                 if kind == "done":
-                    self.bundle, self.state = payload, "done"
+                    self.result, self.state = payload, "done"
                 elif kind == "error":
                     self.error, self.state = payload, "error"
             except queue.Empty:
                 self.state = "crashed"
-                self.error = f"solver process exited with code {self._p.exitcode} without reporting"
+                self.error = f"worker process exited with code {self._p.exitcode} without reporting"
         return events
 
     def wait(self, timeout: float | None = None) -> list[dict[str, Any]]:
@@ -387,12 +416,72 @@ class RunJob:
         while self.state == "running":
             events += self.poll()
             if timeout is not None and time.time() - t0 > timeout:
-                raise TimeoutError(f"run did not finish within {timeout} s")
+                raise TimeoutError(f"job did not finish within {timeout} s")
             time.sleep(0.05)
         return events
 
+    @staticmethod
+    def _kill_group(pgid: int, sig: int) -> None:
+        if hasattr(os, "killpg"):
+            try:
+                os.killpg(pgid, sig)
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
+
+    @staticmethod
+    def _wait_group_gone(pgid: int, timeout: float) -> None:
+        if not hasattr(os, "killpg"):
+            return
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            try:
+                os.killpg(pgid, 0)
+            except ProcessLookupError:
+                return
+            except OSError:
+                return
+            time.sleep(0.05)
+
     def cancel(self) -> None:
-        if self.state == "running":
+        if self.state != "running":
+            return
+        pid = self._p.pid
+        if pid is not None:
             self._p.terminate()
-            self._p.join(timeout=5)
-            self.state = "cancelled"
+            self._p.join(timeout=5.0)
+            if self._p.is_alive():
+                self._kill_group(pid, signal.SIGKILL)
+                if hasattr(self._p, "kill"):
+                    self._p.kill()
+                self._p.join(timeout=2.0)
+            else:
+                # Ensure no pool workers survived in the child's process group.
+                self._kill_group(pid, signal.SIGTERM)
+                self._wait_group_gone(pid, timeout=1.0)
+                self._kill_group(pid, signal.SIGKILL)
+        self._q.cancel_join_thread()
+        self.state = "cancelled"
+
+
+def _run_solver_job(cfg_json: str, emit) -> RunBundle:  # pragma: no cover - runs in child process
+    from ufe.runner import run
+
+    cfg = RunConfig.from_json(cfg_json)
+    res = run(cfg, callback=emit)
+    return RunBundle.from_result(res)
+
+
+class RunJob(ProcessJob):
+    """One solver run in a child process (``spawn``): non-blocking :meth:`poll`, hard :meth:`cancel`.
+
+    States: ``running`` -> ``done`` (``bundle`` set; the run itself may still have a failure status),
+    ``error`` (exception outside the solver, ``error`` holds the traceback), ``cancelled``, or ``crashed`` (the child
+    died without reporting, e.g. out of memory)."""
+
+    def __init__(self, cfg: RunConfig) -> None:
+        self.cfg = cfg
+        super().__init__("ufe_gui.backend._run_solver_job", cfg.to_json())
+
+    @property
+    def bundle(self) -> RunBundle | None:
+        return self.result if self.state == "done" else None

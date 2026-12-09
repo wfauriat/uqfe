@@ -24,6 +24,7 @@ from ufe.config import RunConfig
 from ufe_gui import backend as be
 from ufe_gui.case_tab import CaseTab
 from ufe_gui.run_tab import RunTab
+from ufe_gui.state import AppState
 from ufe_gui.theme import apply_theme, detect_dark
 
 __all__ = ["MainWindow", "main"]
@@ -36,6 +37,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle(f"ufe GUI {ufe_gui.__version__}: owned FE flow solver (ufe {ufe.__version__})")
         self.resize(1400, 860)
+        self.state = AppState(self)
         self.case_tab = CaseTab()
         self.run_tab = RunTab()
         self.tabs = QTabWidget()
@@ -56,9 +58,15 @@ class MainWindow(QMainWindow):
         self.case_tab.run_requested.connect(self.start_run)
         self.run_tab.rerun_requested.connect(lambda: self.start_run(self.case_tab.config()))
         self.run_tab.bundle_ready.connect(lambda b: self.statusBar().showMessage(f"run {b.status}", 8000))
+        self.state.open_single_run.connect(self._open_single_run)
         self.resizeDocks([dock], [110], Qt.Orientation.Vertical)
         self._build_menus(dock)
         self.statusBar().showMessage("ready")
+
+    def _open_single_run(self, cfg: RunConfig) -> None:
+        self.case_tab.set_config(cfg)
+        self.tabs.setCurrentWidget(self.case_tab)
+        self.log(f"loaded row as single run (hash {cfg.hash[:12]})")
 
     # -- menus --------------------------------------------------------------------------------------------------
     def _build_menus(self, dock: QDockWidget) -> None:
