@@ -251,7 +251,7 @@ class SliderPanel(QWidget):
 
     _STEPS = 1000
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, interval_ms: int = 50) -> None:
         super().__init__(parent)
         self._lay = QVBoxLayout(self)
         self._lay.setContentsMargins(0, 0, 0, 0)
@@ -259,7 +259,7 @@ class SliderPanel(QWidget):
         self._syncing = False
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
-        self._timer.setInterval(50)    # 20 Hz throttle
+        self._timer.setInterval(interval_ms)    # throttle (default 20 Hz)
         self._timer.timeout.connect(self._emit_now)
 
     def set_params(self, params: list[tuple[str, float, float, float, str]]) -> None:
@@ -331,6 +331,17 @@ class SliderPanel(QWidget):
 
     def vector(self) -> np.ndarray:
         return np.array([float(r["spin"].value()) for r in self._items], dtype=float)
+
+    def set_values(self, values) -> None:
+        """Move every slider (order of ``set_params``) without emitting ``values_changed``."""
+        self._syncing = True
+        try:
+            for r, v in zip(self._items, values, strict=True):
+                r["spin"].setValue(float(v))
+                span = max(r["hi"] - r["lo"], 1e-12)
+                r["slider"].setValue(int(round(np.clip((v - r["lo"]) / span, 0.0, 1.0) * self._STEPS)))
+        finally:
+            self._syncing = False
 
 
 class CornerPlot(PlotPanel):

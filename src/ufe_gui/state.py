@@ -21,6 +21,7 @@ class AppState(QObject):
     surrogates_changed = Signal(object)
     result_ready = Signal(str, object)
     open_single_run = Signal(object)
+    open_store = Signal(str)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -68,6 +69,9 @@ class AppState(QObject):
     def set_result(self, kind: str, obj: Any) -> None:
         self.results[kind] = obj
         self.result_ready.emit(kind, obj)
+
+    def request_store(self, path: str) -> None:
+        self.open_store.emit(path)
 
     def request_single_run(self, cfg: Any) -> None:
         self.open_single_run.emit(cfg)

@@ -94,6 +94,20 @@ libfontconfig1 libdbus-1-3`).
 ![Robust optimisation design map](gui/20_robust_design_map.png)
 ![Robust vs nominal verification](gui/21_robust_verify.png)
 
+### Tab 7 — Workbench
+
+Optimisation "by hand": move the design values and watch fields and QoIs respond through surrogates of one campaign.
+
+* **Data**: the campaign loaded in Tabs 3/4, or a store from `runs/gui_studies` opened from the tab. *Build
+  surrogates* fits one GP per scalar and one POD+GP per field with the Tab 4 functions, in a child process.
+* **Views**: prediction, GP std, difference to a pinned design, difference to the nearest run; below it the stored
+  solver field of the nearest successful run; cycle fields are animated. Geometry is drawn on the true morphed mesh.
+* **QoIs and map**: prediction, ±2σ, change from the pinned design, nearest-run value and CV Q²; the 2-D map shades
+  one predicted QoI over any two parameters (click a run to jump to it, drag to move the design point).
+* **Known limits**: a campaign is either steady or unsteady, so there is no regime switch (P(unsteady) is shown only
+  if the campaign has `lambda1_re`); sliders stay inside the design ranges; differences are node by node on morphed
+  meshes; Tab 1 rounds the values received through *Send to solver*.
+
 More screenshots (including Phase 1 and dark-theme checks) live in [`docs/gui/`](gui/). To regenerate them:
 
 ```bash
@@ -109,6 +123,7 @@ src/ufe_gui/
 ├── backend_analysis.py   Qt-free; GP/PCE & FieldSurrogate fits, CV, slices, Sobol/PCE/HSIC/Morris/FieldSobol, JSON I/O
 ├── backend_calib.py      Qt-free; ForwardMap, NoiseModel, 7 inference engines, PPC, solver verify, JSON+NPZ I/O
 ├── backend_robust.py     Qt-free; RobustProblem, risk measures, SAA/surrogate_saa/BO, U6-I preset, verify, JSON+CSV I/O
+├── backend_workbench.py  Qt-free; all-output fits, point prediction, nearest run, numba field rasteriser
 ├── state.py              AppState(QObject): session state shared across tabs
 ├── widgets.py            Shared widgets: ProgressStrip, ResultTable, ParamTable, SliderPanel, CornerPlot
 ├── case_tab.py           Tab 1: form <-> RunConfig, mesh preview in QThread
@@ -117,6 +132,8 @@ src/ufe_gui/
 ├── surrogate_tab.py      Tab 4: surrogates, CV parity, slice explorer, FieldMapPanel, sensitivity
 ├── calib_tab.py          Tab 5: Bayesian calibration, corner/trace/PPC plots, direct-solver verification
 ├── robust_tab.py         Tab 6: robust optimisation, 2-D design map, convergence, robust-vs-nominal verify
+├── workbench_tab.py      Tab 7: sliders, predicted vs nearest-run fields, QoI table, design map
+├── workbench_widgets.py  Painted FieldCanvas and DesignMap
 ├── canvas.py             Matplotlib canvas + toolbar following the theme
 ├── theme.py              Light / dark Fusion palettes (auto-detected)
 └── app.py                MainWindow, menus, log dock, `ufe-gui` entry point

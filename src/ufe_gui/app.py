@@ -30,6 +30,7 @@ from ufe_gui.run_tab import RunTab
 from ufe_gui.state import AppState
 from ufe_gui.surrogate_tab import SurrogateTab
 from ufe_gui.theme import apply_theme, detect_dark
+from ufe_gui.workbench_tab import WorkbenchTab
 
 __all__ = ["MainWindow", "main"]
 
@@ -48,6 +49,7 @@ class MainWindow(QMainWindow):
         self.surrogate_tab = SurrogateTab(self.state)
         self.calib_tab = CalibTab(self.state)
         self.robust_tab = RobustTab(self.state)
+        self.workbench_tab = WorkbenchTab(self.state)
         self.tabs = QTabWidget()
         self.tabs.addTab(self.case_tab, "1  Case")
         self.tabs.addTab(self.run_tab, "2  Run and fields")
@@ -55,6 +57,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.surrogate_tab, "4  Surrogates and sensitivity")
         self.tabs.addTab(self.calib_tab, "5  Calibration")
         self.tabs.addTab(self.robust_tab, "6  Robust optimisation")
+        self.tabs.addTab(self.workbench_tab, "7  Workbench")
         self.setCentralWidget(self.tabs)
 
         self.log_view = QPlainTextEdit()
@@ -65,12 +68,14 @@ class MainWindow(QMainWindow):
         dock.setWidget(self.log_view)
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, dock)
 
-        for w in (self.case_tab, self.run_tab, self.campaign_tab, self.surrogate_tab, self.calib_tab, self.robust_tab):
+        for w in (self.case_tab, self.run_tab, self.campaign_tab, self.surrogate_tab, self.calib_tab, self.robust_tab,
+                  self.workbench_tab):
             w.log.connect(self.log)
         self.case_tab.run_requested.connect(self.start_run)
         self.run_tab.rerun_requested.connect(lambda: self.start_run(self.case_tab.config()))
         self.run_tab.bundle_ready.connect(lambda b: self.statusBar().showMessage(f"run {b.status}", 8000))
         self.state.open_single_run.connect(self._open_single_run)
+        self.state.open_store.connect(self.campaign_tab.load_store_dir)
         self.resizeDocks([dock], [110], Qt.Orientation.Vertical)
         self._build_menus(dock)
         self.statusBar().showMessage("ready")
@@ -128,6 +133,7 @@ class MainWindow(QMainWindow):
         self.surrogate_tab.redraw_plots()
         self.calib_tab.redraw_plots()
         self.robust_tab.redraw_plots()
+        self.workbench_tab.redraw_plots()
 
     # -- actions ------------------------------------------------------------------------------------------------
     def log(self, text: str) -> None:
@@ -211,6 +217,7 @@ class MainWindow(QMainWindow):
         self.surrogate_tab.stop()
         self.calib_tab.stop()
         self.robust_tab.stop()
+        self.workbench_tab.stop()
         super().closeEvent(ev)
 
 
