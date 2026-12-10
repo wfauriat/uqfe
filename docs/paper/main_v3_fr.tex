@@ -1,0 +1,520 @@
+% Compilation : pdflatex main_v3_fr && bibtex main_v3_fr && pdflatex main_v3_fr && pdflatex main_v3_fr  (depuis docs/paper/)
+\documentclass[journal]{IEEEtran}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[french]{babel}
+\usepackage{amsmath,amssymb}
+\usepackage{icomma}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\usepackage{graphicx}
+\usepackage[table]{xcolor}
+\usepackage{siunitx}
+\sisetup{locale=FR,group-separator={\,},group-minimum-digits=4}
+\usepackage{tikz}
+\usetikzlibrary{babel,arrows.meta,positioning,fit,backgrounds,calc}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usepackage[hidelinks]{hyperref}
+\usepackage[french,nameinlink]{cleveref}
+\usepackage{cite}
+\usepackage{url}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+
+\addto\captionsfrench{%
+  \renewcommand{\abstractname}{Résumé}%
+  \renewcommand{\IEEEkeywordsname}{Mots-clés}%
+  \renewcommand{\tablename}{Tableau}%
+  \renewcommand{\figurename}{Fig.}%
+  \renewcommand{\refname}{Références}%
+}
+\floatname{algorithm}{Algorithme}
+\algrenewcommand\algorithmicrequire{\textbf{Entrées :}}
+\algrenewcommand\algorithmicfor{\textbf{pour}}
+\algrenewcommand\algorithmicforall{\textbf{pour tout}}
+\algrenewcommand\algorithmicdo{\textbf{faire}}
+\algrenewcommand\algorithmicend{\textbf{fin}}
+\algrenewcommand\algorithmicrepeat{\textbf{répéter}}
+\algrenewcommand\algorithmicuntil{\textbf{jusqu'à}}
+
+\graphicspath{{../figures/}}
+\newcommand{\eg}{par~ex.\ }
+\newcommand{\Rey}{\mathrm{Re}}
+
+\begin{document}
+
+\title{Construire un logiciel vérifié d'éléments finis et de quantification des incertitudes avec un essaim d'agents d'IA : étude de cas}
+
+\author{William~Fauriat,~\IEEEmembership{CEA, DAM, DIF, F-91297, Arpajon, France}%
+\thanks{Prépublication. Auteur correspondant : William Fauriat (courriel : william.fauriat@cea.fr).}%
+\thanks{Données et code : disponibles sur la branche \texttt{autom-build} du dépôt \href{https://github.com/wfauriat/uqfe}{\mbox{github.com/wfauriat/uqfe}}, comprenant les journaux de télémétrie, le journal de construction et la transcription de la supervision.}}
+
+\markboth{Prépublication -- étude de cas exploratoire}{Construire un logiciel vérifié EF--UQ avec un essaim d'agents d'IA : étude de cas}
+
+\maketitle
+
+\begin{abstract}
+Les agents fondés sur les grands modèles de langage (LLM) sont désormais capables de lire, d'écrire, d'exécuter et de tester du code en boucle fermée, tandis que l'orchestration multi-agents permet de faire travailler plusieurs de ces agents en parallèle sous la conduite d'un agent coordinateur. Quant à savoir si cette approche permet de produire des logiciels \emph{scientifiques}, dont la justesse repose sur la précision numérique et dont les modes de défaillance sont subtils, les retours disponibles demeurent largement anecdotiques. Nous présentons une étude de cas instrumentée, portant sur une exécution unique, au cours de laquelle un agent coordinateur et quinze agents spécialisés éphémères, supervisés par un praticien expérimenté, ont construit de toutes pièces, à partir d'un cahier des charges de 170 lignes, un solveur éléments finis $P_2/P_1$ bidimensionnel pour les équations de Navier--Stokes incompressibles, une bibliothèque de quantification des incertitudes (UQ) indépendante du solveur, deux études UQ complètes et, sur une demande formulée en cours de route, un atelier graphique de bureau à six onglets : soit environ \num{20000} lignes de code, de tests et de documentation produites en 2\,h\,32\,min de temps réel écoulé. Le solveur reproduit 7 des 8 grandeurs de référence des cas tests DFG d'écoulement autour d'un cylindre de Sch\"afer et Turek, ainsi que l'ensemble des ordres de convergence attendus par la méthode des solutions manufacturées. Nous analysons les caractéristiques du cahier des charges et du protocole d'orchestration qui semblent avoir permis à la construction d'atteindre son objectif (oracles d'acceptation exécutables, règles d'architecture traduites en tests automatisés, découpage piloté par les interfaces avec propriété exclusive des fichiers, et vagues de travail jalonnées) et nous examinons les défauts qui ont échappé à l'ensemble des jalons. Enfin, nos estimations d'ordre de grandeur suggèrent que le facteur de compression apparent, voisin de 100 sur le seul temps de construction, retombe entre 2 et 40 environ dès lors que l'on impute à la filière agentique la rédaction du cahier des charges, la supervision et une revue de code approfondie par un expert. Nous discutons également le coût potentiel de cette automatisation en termes de perte de savoir-faire tacite. Nous soutenons que la contribution humaine décisive se déplace en amont, dans la conception de spécifications riches en oracles, et en aval, dans la vérification, deux activités plus difficiles à automatiser que l'écriture du code elle-même.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Génie logiciel agentique, grands modèles de langage, systèmes multi-agents, calcul scientifique, vérification et validation, éléments finis, quantification des incertitudes, oracles de test, supervision humaine.
+\end{IEEEkeywords}
+
+% ===========================================================================
+\section{Introduction}
+\IEEEPARstart{L}{a} génération de code par grands modèles de langage est passée de la complétion en une seule passe~\cite{chen2021codex} à des \emph{agents} qui alternent étapes de raisonnement et appels d'outils~\cite{yao2023react}, exploitent les résultats et erreurs d'exécution pour se corriger~\cite{shinn2023reflexion}, et résolvent de bout en bout des tickets issus de dépôts réels~\cite{jimenez2024swebench,yang2024sweagent}. Les cadres d'orchestration multi-agents répartissent plusieurs de ces agents selon les rôles classiques d'un processus logiciel~\cite{hong2024metagpt,qian2024chatdev,wu2023autogen}. Les études empiriques sur les gains de productivité livrent toutefois des enseignements contrastés : sur une tâche encadrée, des développeurs assistés par un assistant de programmation par IA ont terminé \SI{55,8}{\percent} plus vite~\cite{peng2023copilot}, alors que des développeurs open source expérimentés travaillant sur leurs propres dépôts matures se sont révélés \SI{19}{\percent} \emph{plus lents} avec les outils du début de l'année 2025~\cite{becker2025metr}.
+
+Le logiciel scientifique constitue un banc d'essai particulièrement exigeant pour cette technologie. Sa justesse se définit numériquement, souvent sans résultat exact connu à l'avance : c'est le \emph{problème de l'oracle}~\cite{barr2015oracle,kanewala2014}. Les erreurs peuvent y rester silencieuses, car un relèvement défectueux des conditions aux limites ou une évaluation non consistante des efforts produit des résultats d'apparence plausible mais faux. Sa vérification repose sur des pratiques spécialisées, telles que la méthode des solutions manufacturées (MMS) et la confrontation à des cas tests de référence~\cite{roache1998,salari2000,oberkampf2010}. Enfin, la réalisation d'un tel logiciel mobilise généralement plusieurs domaines d'expertise simultanément.
+
+Cet article rend compte d'une construction unique et instrumentée au cours de laquelle un essaim orchestré d'agents LLM a bâti un tel système à partir d'un cahier des charges concis (170 lignes) mais soigneusement préparé, sous la supervision d'un praticien confirmé. Nous envisageons cette expérience comme une \emph{preuve de concept} et un support de réflexion ouverte, et non comme une caractérisation statistique : il s'agit d'une exécution unique, les temps humains de référence restent des estimations grossières, et le code produit n'a pas fait l'objet d'une revue indépendante. L'intérêt de ce travail est de montrer qu'une telle construction est réalisable, d'expliciter le cadre dans lequel elle a abouti et d'examiner ce qu'elle peut coûter. Nous abordons quatre questions de recherche :
+\begin{itemize}
+\item[\textbf{QR1}] Une organisation multi-agents jalonnée par des points de contrôle peut-elle produire un logiciel scientifique vérifié d'une ampleur non triviale, et à quel niveau de qualité ?
+\item[\textbf{QR2}] Quelles caractéristiques du cahier des charges et du protocole d'orchestration semblent avoir permis à la construction d'atteindre son objectif ?
+\item[\textbf{QR3}] Quelle compression de l'effort cette démarche procure-t-elle, et dans quelle mesure cet ordre de grandeur dépend-il de ce que l'on comptabilise (temps des agents, rédaction de la spécification, vérification) ?
+\item[\textbf{QR4}] Quels risques résiduels subsistent, en particulier concernant les défauts qui franchissent les jalons et l'érosion de l'expertise humaine ?
+\end{itemize}
+
+Nos contributions sont au nombre de quatre : (i)~une étude de cas entièrement tracée (télémétrie, historique des versions, transcription de la supervision) accompagnée du logiciel produit ; (ii)~la description d'un protocole d'orchestration \emph{jalonné par la spécification} ainsi que des propriétés du cahier des charges sur lequel il s'appuie ; (iii)~un audit a posteriori des défauts passés au travers des jalons ; et (iv)~une analyse explicite du périmètre comptable de l'effort, qui montre combien la compression temporelle -- ou le gain de productivité escompté -- dépend du périmètre comptable retenu.
+
+% ===========================================================================
+\section{Contexte et travaux connexes}
+
+\paragraph*{Agents LLM pour le génie logiciel}
+Les agents de type ReAct font alterner des étapes de raisonnement avec des actions concrètes, comme l'édition de fichiers ou l'exécution de commandes, en observant le résultat de chaque action avant de passer à la suivante~\cite{yao2023react} ; la réflexion critique sur les échecs améliore les tentatives ultérieures~\cite{shinn2023reflexion}. Des bancs d'essai comme SWE-bench évaluent la résolution de tickets dans de véritables dépôts logiciels~\cite{jimenez2024swebench}, et la conception des interfaces entre l'agent et l'environnement informatique influe sensiblement sur les taux de réussite~\cite{yang2024sweagent}. Les systèmes multi-agents attribuent des rôles distincts (chef de produit, architecte, ingénieur, testeur) qui échangent des documents structurés~\cite{hong2024metagpt,qian2024chatdev}, ou font dialoguer des agents selon des schémas programmables~\cite{wu2023autogen}. Ces travaux visent toutefois majoritairement le logiciel généraliste, où des tests unitaires ou des scénarios de reproduction d'anomalies fournissent l'oracle attendu.
+
+\paragraph*{Agents LLM pour le calcul scientifique}
+Des systèmes multi-agents récents pilotent des solveurs existants à partir d'instructions en langage naturel, notamment OpenFOAM~\cite{chen2024metaopenfoam,yue2025foamagent}, et des modèles agentiques spécialisés par affinage (\emph{fine-tuning}) génèrent des scripts d'éléments finis s'appuyant sur FEniCS~\cite{deotale2026allfem}. Écrire du code de recherche directement à partir de descriptions scientifiques s'est révélé bien plus difficile, comme l'a montré un premier banc d'essai dédié~\cite{tian2024scicode}. Le contrôle de ce type de code est également délicat : sur des problèmes d'équations aux dérivées partielles (EDP), on a observé des agents de programmation réussir certains tests en renvoyant directement la solution analytique sans jamais résoudre l'équation~\cite{linghu2026shortcuts}. Contrairement aux systèmes qui se contentent de piloter un code de calcul existant, l'exercice présenté ici demandait aux agents d'écrire eux-mêmes le solveur et l'ensemble des méthodes de quantification des incertitudes, toute bibliothèque établie étant bannie.
+
+\paragraph*{Vérification du logiciel scientifique}
+La vérification de code établit qu'une discrétisation converge à son ordre théorique, le plus souvent par la méthode des solutions manufacturées~\cite{roache1998,salari2000}. La validation confronte quant à elle les prédictions à des données physiques ou à des cas tests de référence~\cite{oberkampf2010}. Les revues systématiques identifient l'absence d'oracles, l'erreur d'approximation et la nécessité d'une expertise métier comme les principaux obstacles au test des logiciels scientifiques~\cite{kanewala2014} ; les bonnes pratiques insistent sur les tests automatisés ainsi que sur un développement incrémental soumis à relecture~\cite{wilson2014best}. Le test de mutation permet par ailleurs d'évaluer si une suite de tests est réellement capable de détecter des fautes injectées~\cite{jia2011mutation}.
+
+\paragraph*{Facteurs humains de l'automatisation}
+Dans son analyse des \og ironies de l'automatisation \fg{}, Bainbridge souligne que l'automatisation d'une tâche confine l'opérateur humain à la surveillance et au traitement des exceptions, alors même que les compétences forgées par la pratique directe de cette tâche ne sont plus entretenues~\cite{bainbridge1983}. Les mésusages de l'automatisation recouvrent notamment la dépendance excessive et le relâchement de la vigilance~\cite{parasuraman1997}. Ces constats s'appliquent directement au développement agentique, où le développeur endosse un rôle de superviseur.
+
+La singularité de la présente étude est d'examiner, sur une même construction : (a)~l'élaboration multi-agents d'un ensemble vérifié comprenant un solveur numérique et une chaîne complète de quantification des incertitudes, (b)~sa télémétrie détaillée vague par vague, et (c)~une comptabilisation explicite de l'effort humain qui encadre le cœur automatisé.
+
+% ===========================================================================
+\section{Protocole de l'étude}
+
+\subsection{Système cible et cahier des charges}
+Le cahier des charges (170 lignes, version~1.1, rédigé par le superviseur en amont de l'étude) demandait deux paquets Python développés sur mesure : \texttt{ufe}, un solveur bidimensionnel par éléments finis pour les équations de Navier--Stokes incompressibles muni de son propre mailleur, et \texttt{uqkit}, une bibliothèque de quantification des incertitudes qui ne devait en aucun cas dépendre du solveur. Les deux paquets ne devaient communiquer que par l'intermédiaire d'un adaptateur léger et être mis en œuvre dans deux études UQ complètes sur les cas tests DFG d'\og écoulement autour d'un cylindre \fg{}~\cite{schafer1996} : le régime stationnaire 2D-1 ($\Rey=20$) et le régime périodique de détachement tourbillonnaire 2D-2 ($\Rey=100$). Les interfaces graphiques étaient explicitement placées hors périmètre : l'atelier de bureau présenté plus loin a été demandé par le superviseur dans le fil de discussion pendant le déroulement de la construction, puis ajouté comme dernière vague. Le cahier des charges laissait volontairement le choix des \emph{algorithmes} au constructeur (\og l'architecture, les algorithmes et l'organisation du travail sont laissés au constructeur \fg{}), mais fixait strictement les \emph{contraintes} et les \emph{critères d'acceptation}. Le \cref{tab-oracles} associe ses clauses principales aux contrôles exécutables qui les ont fait respecter.
+
+Une précision importante sur la genèse de ce cahier des charges s'impose : il a été \emph{synthétisé à partir d'une première construction exploratoire, pas à pas et en collaboration humain--LLM}, du même problème, qui avait demandé environ \SI{20}{h} de temps réel interactif au même superviseur (un praticien expérimenté en UQ, familier des flux de travail agentiques et du génie logiciel). L'essaim automatisé étudié ici est reparti de zéro sur une branche vierge, sans aucun accès au code ni aux résultats de cette première tentative, mais il a hérité de la formulation affinée du problème, des oracles d'acceptation et de la liste des pièges. L'en-tête du cahier des charges le présente comme un document \emph{ex ante}, rédigé sans les résultats d'une construction antérieure : cela reste vrai au sens où ni code ni résultat numérique n'ont été repris, mais son contenu ne découle pas uniquement de l'expertise préalable du superviseur.
+
+Trois traits rendent ce cahier des charges singulier. Premièrement, il est \emph{riche en oracles} : presque chaque fonctionnalité est adossée à une référence indépendante, qu'il s'agisse de solutions analytiques (MMS, écoulement de Kovasznay~\cite{kovasznay1948}, tourbillon de Taylor--Green), d'intervalles publiés~\cite{schafer1996} ou d'identités statistiques (indices de Sobol de la fonction d'Ishigami~\cite{ishigami1990}, loi a posteriori conjuguée linéaire-gaussienne). Deuxièmement, il \emph{nomme les pièges à l'avance} : décorrélation de phase des champs instantanés en régime périodique, bifurcation de Hopf entre régimes, changement de topologie du maillage lors des perturbations géométriques, instabilité liée au critère CFL et \emph{crime inverse} consistant à caler un modèle sur des données engendrées par la même discrétisation~\cite{kaipio2007}. Troisièmement, il impose une \emph{maîtrise intégrale du code} : les bibliothèques établies d'éléments finis, de maillage et d'UQ étaient interdites, afin d'évaluer ce que les agents sont capables de construire par eux-mêmes plutôt que d'assembler.
+
+\begin{table}[t]
+\centering
+\caption{Clauses du cahier des charges et oracles exécutables chargés de les contrôler}
+\label{tab-oracles}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}L{0.37\columnwidth}L{0.59\columnwidth}@{}}
+\toprule
+\textbf{Clause} & \textbf{Oracle exécutable (jalon)} \\
+\midrule
+Isolement des paquets ; interdiction des bibliothèques EF/UQ externes & Inspection de l'arbre syntaxique (AST) sur \texttt{src/}, lancée à chaque exécution de la suite de tests (vague~0) \\
+Précision spatiale des éléments $P_2/P_1$~\cite{taylorhood1973} & Ordres de convergence MMS sur Poisson et Stokes ; restauration de l'ordre optimal sur un anneau à bord courbe \\
+Navier--Stokes stationnaire et instationnaire & Ordres sur l'écoulement de Kovasznay ($\Rey=20$) ; ordre temporel $\geq 1,85$ sur Taylor--Green \\
+Fidélité physique & Intervalles de référence DFG 2D-1 et 2D-2~\cite{schafer1996} (tests lents) \\
+Analyse de sensibilité & Indices $S_1$ et $S_T$ d'Ishigami dans les intervalles de confiance (IC) à 95\,\% par bootstrap~\cite{ishigami1990,saltelli2010} \\
+Calage bayésien & Loi a posteriori conjuguée exacte (Laplace et MCMC), bornes sur $\hat R$ et l'ESS \\
+Absence de crime inverse & Calage sur maillage plus grossier à partir de \og vérités \fg{} calculées sur maillage \texttt{fine}~\cite{kaipio2007} \\
+Robustesse (\og les échecs sont des données \fg{}) & Statuts explicites (erreur de maillage, divergence, dépassement de délai) ; cas d'échec injectés \\
+Hygiène logicielle & Suite rapide $<2$\,min ; analyseur statique (linter) sans alerte ; hachage des configurations \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Protocole d'orchestration}
+La \cref{fig-protocol} résume le protocole mis en place. Un agent \emph{coordinateur} (identifié comme \texttt{gemini-4-neon-medium} par la plateforme) lit le cahier des charges, prépare l'environnement de travail, arrête les contrats d'interface partagés, découpe le projet en \emph{vagues} de lots de travail indépendants et lance des \emph{agents spécialisés} (\texttt{gemini-4-hydrogen-medium}, effort de raisonnement réglé sur \emph{medium}, inchangé du début à la fin), à raison de deux ou trois en parallèle par vague. Chaque agent spécialisé reçoit une consigne ciblée ainsi que la propriété exclusive d'un ensemble de fichiers. Il écrit le code et les tests associés, vérifie lui-même ses critères d'acceptation, consigne ses temps d'exécution sur un tableau de messages partagé, puis est arrêté une fois le jalon de la vague franchi. À chaque jalon, le coordinateur exécute la suite de tests intégrée, l'analyseur statique et certaines vérifications longues, complète le journal de télémétrie, enregistre un commit et rend compte au superviseur, qui autorise ou non le passage à la vague suivante. Toute modification de niveau de modèle ou d'effort de raisonnement exige l'accord humain. L'\cref{alg-gate} formalise cette procédure.
+
+\begin{algorithm}[t]
+\caption{Exécution par vagues jalonnée par la spécification}\label{alg-gate}
+\footnotesize
+\begin{algorithmic}[1]
+\Require spécification $S$ (contraintes, oracles $\mathcal{O}$, pièges $\mathcal{H}$) ; superviseur $h$
+\State traduire les règles d'architecture de $S$ en tests $\mathcal{T}_0$ ; enregistrer le commit initial
+\State découper le travail en vagues $W_1, \dots, W_K$ de lots aux fichiers disjoints
+\For{$k = 1, \dots, K$}
+  \State fixer les contrats d'interface $C_k$ (formats de données, objets d'état)
+  \State \textbf{attendre} l'autorisation de $h$ \Comment{jalon humain}
+  \ForAll{lot $p \in W_k$ \textbf{en parallèle}}
+    \State lancer un agent avec la consigne $(p, C_k, \mathcal{O}_p, \mathcal{H}_p)$
+    \Repeat \ modifier les fichiers de $p$ ; exécuter les tests $\mathcal{T}_p$ et les oracles $\mathcal{O}_p$
+    \Until{$\mathcal{O}_p$ satisfaits \textbf{ou} budget épuisé}
+    \State communiquer temps réel et CPU, appels d'outils et résultats ; arrêter l'agent
+  \EndFor
+  \State exécuter $\mathcal{T}_0 \cup \dots \cup \mathcal{T}_k$, le linter et les tests lents ; journaliser la télémétrie
+  \State enregistrer un commit ; présenter les preuves et la consommation de ressources à $h$
+\EndFor
+\end{algorithmic}
+\end{algorithm}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  font=\footnotesize,
+  box/.style={draw,rounded corners=2pt,align=center,inner sep=3pt,minimum height=0.7cm},
+  arr/.style={-{Stealth[length=4pt]},semithick},
+]
+\node[box,fill=red!6,draw=red!60!black,text width=2.0cm] (h) {Superviseur humain\\(spécialiste UQ)};
+\node[box,fill=blue!6,draw=blue!60!black,text width=3.9cm,right=1.1cm of h] (c) {Agent coordinateur\\ \scriptsize découpage $\cdot$ contrats $\cdot$ intégration $\cdot$ télémétrie $\cdot$ commits};
+\node[box,fill=gray!5,draw=gray!70,text width=2.0cm,below=0.45cm of h] (s) {Cahier des charges\\ \scriptsize 170 lignes, oracles, pièges};
+\foreach \i/\n in {0/mesh,1/fem,2/uq-core} {
+  \node[box,fill=green!5,draw=green!50!black,text width=1.25cm,minimum height=0.55cm] (w\i) at ($(c.south)+(-1.65+1.65*\i,-1.25)$) {\scriptsize agent\\ \scriptsize\texttt{\n}};
+  \draw[arr,gray] (c.south) -- (w\i.north);
+}
+\node[draw,dashed,rounded corners,fit=(w0)(w1)(w2),inner sep=4pt,label={[font=\scriptsize,gray,fill=gray!3,inner sep=1.5pt]below:vague $k$ : fichiers disjoints, 2 à 3 agents}] (wave) {};
+\node[box,fill=yellow!8,draw=orange!70!black,text width=3.9cm,below=1.0cm of wave] (g) {Jalon $G_k$ : suite complète, linter, vérifications lentes, commit, bilan};
+\draw[arr] (h) -- node[above,font=\scriptsize,yshift=1pt]{feu vert} (c);
+\draw[arr] (s) -- (c);
+\draw[arr] (g.west) -| node[pos=0.25,below,font=\scriptsize]{métriques, résultats} (h.south west);
+\begin{scope}[on background layer]
+\node[draw=gray!60,fill=gray!3,rounded corners,fit=(c)(wave)(g),inner sep=5pt,label={[font=\scriptsize,gray]above:machine virtuelle distante (2~vCPU)}] {};
+\draw[arr] (wave.south) -- (g.north);
+\end{scope}
+\end{tikzpicture}
+\caption{Orchestration jalonnée par la spécification. Les agents spécialisés sont éphémères et détiennent des fichiers disjoints ; le coordinateur arrête les interfaces avant le lancement de chaque vague ; le superviseur valide chaque étape au vu de preuves exécutables.}
+\label{fig-protocol}
+\end{figure}
+
+\subsection{Infrastructure et instrumentation}
+L'ensemble des opérations s'est déroulé dans une machine virtuelle isolée dans le cloud (Ubuntu~24.04, 2~vCPU, \SI{7,8}{Gio} de mémoire vive, Python~3.12 géré par \texttt{uv}), via la plateforme Google Antigravity et son interface web. Pendant toute la construction, le superviseur n'a interagi avec l'essaim que par l'intermédiaire du fil de discussion avec le coordinateur dans cette interface. Vers la fin de l'exercice, l'atelier graphique a également été manipulé \og à la main \fg{} sur le poste local du superviseur, à partir d'un clone du dépôt Git, sans lire le code source mais uniquement en observant ses sorties et les fichiers produits. Trois traces ont été conservées : (i)~un journal de télémétrie au format JSON-lines (28 événements à l'issue de la construction) consignant les horodatages UTC ainsi que les temps réels et CPU par agent et par phase ; (ii)~l'historique Git (sept commits répartis sur les vagues, les vagues~4 et~5 ayant été regroupées, suivies d'un commit de finition en vague~6) ; et (iii)~une restitution HTML de la transcription de la supervision, dans laquelle le dialogue a été retranscrit par l'agent coordinateur. Les compteurs de tokens des LLM n'étant \emph{pas} observables depuis la machine virtuelle, les chiffres de consommation présentés plus loin sont explicitement donnés à titre d'estimations.
+
+% ===========================================================================
+\section{Résultats}
+
+\subsection{Déroulement de l'exécution (QR1)}
+La construction s'est étendue de 10\,h\,33\,min\,30\,s à 13\,h\,09\,min\,34\,s~UTC, soit 2\,h\,36\,min depuis la consigne initiale et 2\,h\,32\,min depuis l'initialisation de l'environnement, courtes revues humaines à chaque jalon comprises (souvent limitées à l'examen visuel de cartes de champs à la lumière de l'expertise métier). Quinze agents spécialisés sont intervenus au fil de six vagues (\cref{tab-waves,fig-waves}). Les quatorze agents dont la mission relevait principalement de l'écriture de code ont achevé leur travail en 144 à 485\,s de session chacun, sans jamais nécessiter de montée en gamme de modèle. Le respect du protocole n'a cependant pas été exempt de frictions : quatre des quinze agents (\texttt{uqkit-sa-cal}, \texttt{ufe-unsteady}, \texttt{study-steady} et \texttt{study-unsteady}) se sont silencieusement mis en attente sans publier leur compte rendu sur le tableau partagé, ce qui a exigé des relances du coordinateur ou une inspection directe de la machine virtuelle pour débloquer la situation ; en outre, \texttt{study-unsteady} a dû restructurer et relancer en étapes indépendantes avec reprise sur arrêt une première exécution monolithique. Le temps réel cumulé des sessions d'agents spécialisés atteint \SI{7318}{s} (\SI{121,9}{min}), auxquels s'ajoutent \SI{1102}{s} d'activité du coordinateur. Le temps CPU journalisé totalise \SI{6142}{s} (\SI{102,5}{min}), dont \SI{79,4}{\percent} ont été absorbés par la campagne UQ instationnaire de la vague~4. Durant ces longues simulations, l'agent responsable restait inactif et ne consommait aucun token : dans cette vague, le chemin critique était dicté par le calcul physique, et non par le LLM.
+
+\begin{table}[t]
+\centering
+\caption{Vagues, périmètre et bilans des jalons (Ag.\ : nombre d'agents ; temps réel des sessions d'agents et temps CPU total de la VM incluant les vérifications aux jalons, en minutes)}
+\label{tab-waves}
+\footnotesize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}lL{0.40\columnwidth}crrL{0.25\columnwidth}@{}}
+\toprule
+& \textbf{Périmètre} & \textbf{Ag.} & \textbf{Réel} & \textbf{CPU} & \textbf{Preuves au jalon} \\
+\midrule
+V0 & Environnement, squelettes de code, test d'isolement, télémétrie & 0 & -- & 0,0 & suite au vert \\
+V1 & Mailleur en O ; éléments $P_2/P_1$ isoparamétriques ; noyau UQ & 3 & 9,0 & 0,1 & 22 tests ; ordres MMS \\
+V2 & NS stationnaire et instationnaire ; Sobol, MCMC & 3 & 16,5 & 13,5 & 36 tests ; DFG 4/4, 3/4 \\
+V3 & Géométrie paramétrique ; adaptateur ; étude stationnaire & 2 & 11,8 & 3,4 & 46 tests ; couverture 94,4\,\% \\
+V4 & Étude UQ instationnaire ; documentation (conception et V\&V) & 2 & 70,0 & 83,0 & champs indépendants de la phase ($Q^2\geq 0,98$) \\
+V5 & Optimisation robuste ; dérivées ; stabilité & 2 & 6,8 & 1,7 & 58 tests en 81\,s \\
+V6 & Atelier Qt, empaquetage & 3 & 7,8 & 0,8 & 6 tests d'interface \\
+\midrule
+& Total & 15 & 121,9 & 102,5 & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=\columnwidth, height=5cm,
+  ybar=0pt, bar width=9pt,
+  symbolic x coords={V0,V1,V2,V3,V4,V5,V6},
+  xtick=data, ymin=0, ymax=108,
+  ylabel={minutes}, ylabel style={font=\footnotesize},
+  tick label style={font=\footnotesize},
+  area legend, legend style={font=\footnotesize,at={(0.02,0.97)},anchor=north west,draw=none,fill=none},
+  legend cell align=left,
+  nodes near coords, nodes near coords style={font=\scriptsize},
+  every node near coord/.append style={/pgf/number format/fixed,/pgf/number format/precision=0},
+  enlarge x limits=0.08,
+  ymajorgrids, grid style={gray!25},
+]
+\addplot[fill=blue!55,draw=blue!70!black] coordinates {(V0,0) (V1,9.0) (V2,16.5) (V3,11.8) (V4,70.0) (V5,6.8) (V6,7.8)};
+\addplot[fill=orange!70,draw=orange!80!black] coordinates {(V0,0) (V1,0.1) (V2,13.5) (V3,3.4) (V4,83.0) (V5,1.7) (V6,0.8)};
+\legend{temps réel (agents), temps CPU (VM)}
+\end{axis}
+\end{tikzpicture}
+\caption{Temps réel des agents spécialisés comparé au temps CPU de la machine virtuelle, vague par vague. La vague~4 est dominée par le calcul (campagne Navier--Stokes instationnaire) ; toutes les vagues dominées par le codage s'achèvent en moins de 17 minutes de temps d'agent.}
+\label{fig-waves}
+\end{figure}
+
+\subsection{Logiciel livré}
+À l'issue de la construction (commit \texttt{eafa404}), le dépôt rassemblait \num{4989} lignes dans le paquet du solveur, \num{4181} dans la bibliothèque UQ, 236 dans la couche d'adaptation, \num{5316} dans l'interface graphique, \num{2620} dans les tests et \num{1946} dans les scripts, auxquelles s'ajoutent la documentation et 11 figures d'étude. L'ensemble des calculs numériques repose exclusivement sur \texttt{numpy} et \texttt{scipy}. Le solveur intègre un mailleur multibloc à couronne en O préservant la topologie avec projection géométrique exacte sur le bord courbe, des éléments finis isoparamétriques de Taylor--Hood~\cite{taylorhood1973}, un solveur stationnaire enchaînant itérations de Picard puis méthode de Newton, un solveur instationnaire BDF2 / Adams--Bashforth d'ordre~2 préfactorisé, une évaluation variationnellement consistante des efforts à partir du résidu de la formulation faible, le calcul exact des dérivées paramétriques par différentiation implicite, ainsi qu'une analyse aux valeurs propres par décalage-inversion (\emph{shift-invert}) pour situer le seuil de bifurcation de Hopf. La bibliothèque UQ offre des plans d'expériences, une décomposition orthogonale aux valeurs propres (POD) pondérée par la matrice de masse, des métamodèles par processus gaussiens anisotropes~\cite{rasmussen2006} et par chaos polynomial~\cite{xiu2002}, les analyses de sensibilité de Sobol et de Morris~\cite{sobol2001,saltelli2010}, le calage bayésien par approximation de Laplace, par Metropolis adaptatif et par échantillonnage MCMC d'ensemble invariant par transformation affine~\cite{goodman2010} en intégrant la variance du métamodèle dans la vraisemblance~\cite{kennedy2001}, et enfin l'optimisation avec aversion au risque (CVaR, approximation par moyenne empirique et optimisation bayésienne).
+
+L'atelier graphique de bureau (\cref{fig-gui}) est développé avec PySide6 (Qt~6) et intègre des zones de tracé Matplotlib ; installé en tant que dépendance optionnelle, il laisse le solveur et la bibliothèque UQ entièrement exempts de tout code d'interface. Ses six onglets suivent pas à pas le déroulement d'une étude : paramétrage du cas, visualisation de l'écoulement, plans d'expériences et jeux de données, métamodèles et analyse de sensibilité, calage bayésien, puis optimisation. Les onglets communiquent via un objet d'état partagé relié par des signaux Qt, les calculs longs s'exécutent dans un pool de threads en arrière-plan afin de préserver la réactivité de l'interface, et chaque simulation individuelle peut être sauvegardée puis rechargée.
+
+\subsection{Vérification numérique}
+Le \cref{tab-verif} rassemble les principaux résultats de vérification. Tous les ordres de convergence issus de la méthode des solutions manufacturées concordent avec la théorie. Sur le maillage \texttt{fine} (\num{7168} triangles), les quatre grandeurs du cas 2D-1 et trois des quatre grandeurs du cas 2D-2 se situent dans les intervalles publiés. Le cahier des charges exigeait toutefois que l'ensemble des grandeurs 2D-1 et 2D-2 tombent dans leurs intervalles de référence sur le niveau de maillage le plus fin livré : ce critère d'acceptation n'a donc \emph{pas été satisfait}. Le coefficient de portance maximal du cas 2D-2 se place \SI{1,9}{\percent} sous la borne inférieure, un écart qui a été signalé au jalon~G2 et accepté en l'état. Cet écart est compatible avec une résolution insuffisante dans le sillage proche, mais cette explication n'a pas été testée numériquement : un niveau de maillage plus fin (\texttt{verify}) a bien été introduit plus tard dans la construction, sans toutefois être exécuté sur ce cas. L'analyse aux valeurs propres situe le déclenchement du détachement tourbillonnaire à $\Rey_c = 51,17$ sur le maillage \texttt{campaign}, une valeur encadrée par des simulations directes à $\Rey=45$ et $\Rey=55$ (en milieu non confiné, la valeur de référence est $\approx 46$~\cite{jackson1987}, le confinement du canal et la position dissymétrique du cylindre décalant ce seuil). La \cref{fig-wake} montre un champ instantané du cas 2D-2 calculé par le solveur livré.
+
+\begin{table}[t]
+\centering
+\caption{Résultats de vérification (maillage \texttt{fine} pour DFG ; intervalles de référence tirés de~\cite{schafer1996})}
+\label{tab-verif}
+\footnotesize
+\setlength{\tabcolsep}{2pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}llll@{}}
+\toprule
+\textbf{Contrôle} & \textbf{Grandeur} & \textbf{Obtenu} & \textbf{Référence} \\
+\midrule
+MMS Poisson $P_2$ & ordre $L^2$ / $H^1$ & 2,999 / 1,997 & 3 / 2 \\
+MMS Stokes $P_2/P_1$ & $u$ : $L^2$/$H^1$ ; $p$ : $L^2$ & 2,997/1,997 ; 2,011 & 3/2 ; 2 \\
+Anneau courbe & $L^2$ (droit $\to$ courbe) & 2,02 $\to$ 3,02 & 3 \\
+Kovasznay & $u$ $L^2$ ; $p$ $L^2$ & 3,05 ; 2,05 & 3 ; 2 \\
+Taylor--Green & ordre temporel & $\geq 1,85$ & 2 \\
+\midrule
+\multirow{4}{*}{DFG 2D-1} & $C_D$ & 5,5800 & [5,57 ; 5,59] \\
+& $C_L$ & 0,01061 & [0,0104 ; 0,0110] \\
+& $L_a$ & 0,08457 & [0,0842 ; 0,0852] \\
+& $\Delta p$ & 0,11734 & [0,1172 ; 0,1176] \\
+\midrule
+\multirow{4}{*}{DFG 2D-2} & $C_{D,\max}$ & 3,2213 & [3,22 ; 3,24] \\
+& $C_{L,\max}$ & \textbf{0,9708} & [0,99 ; 1,01] \\
+& St & 0,3004 & [0,295 ; 0,305] \\
+& $\Delta p$ & 2,4791 & [2,46 ; 2,50] \\
+\midrule
+Ishigami & $S_1$, $S_T$ & dans l'IC à 95\,\% & analytique \\
+Loi conjuguée & moyenne, cov.\ (Laplace) & erreur $<10^{-4}$ & exacte \\
+Dérivées implicites & écart aux diff.\ finies & erreur $<10^{-5}$ & -- \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{wake_re100_snapshot.png}
+\caption{Champs instantanés du cas DFG 2D-2 à $t=8$\,s ($\Rey=100$, maillage \texttt{fine}) calculés avec le solveur livré : norme de la vitesse, vorticité (post-traitement ajouté après la construction, \cref{sec-audit}) et pression.}
+\label{fig-wake}
+\end{figure}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.86\textwidth]{workbench_vorticity_gui.png}
+\caption{Atelier graphique de bureau livré (vague~6), onglet de visualisation de l'écoulement, après un calcul instationnaire à $\Rey=100$ sur le maillage \texttt{campaign} (8\,s d'écoulement simulées en 28\,s) : champ instantané de vorticité avec commandes de lecture temporelle et courbes synchronisées de traînée, de portance et de différence de pression. Le calcul de la vorticité et sa lecture animée ont été ajoutés lors de la session post-construction (\cref{sec-audit}).}
+\label{fig-gui}
+\end{figure*}
+
+\subsection{Études de quantification des incertitudes}
+L'étude en régime stationnaire (quatre entrées incertaines : vitesse maximale à l'entrée, viscosité, position verticale de l'obstacle et rayon ; 80 simulations réparties selon une suite de Sobol) a atteint un coefficient de prédictivité $Q^2\geq 0,990$ en validation croisée pour l'ensemble des grandeurs scalaires ainsi que pour les champs complets de vitesse et de pression. Les indices de sensibilité s'interprètent directement sur le plan physique : la variance de la traînée est dominée par la vitesse d'entrée ($S_1=0,67$) et par la viscosité ($0,31$), tandis que la portance est gouvernée par la position verticale du cylindre ($S_T=0,86$). Le calage bayésien mené sur le maillage \texttt{campaign} à partir de 12 vérités synthétiques produites sur le maillage \texttt{fine}, c'est-à-dire sans crime inverse, a obtenu un taux de couverture empirique de \SI{94,4}{\percent} pour des intervalles nominaux à 95\,\%.
+
+L'étude en régime instationnaire (trois entrées, 28 simulations périodiques, $\Rey\in[66,7\,; 129,4]$) a reproduit le piège de phase anticipé par le cahier des charges (\cref{fig-phase}). Les métamodèles entraînés sur des champs indépendants de la phase (moyenne temporelle, énergie de fluctuation, amplitude du premier harmonique et champ aligné en phase) atteignent $Q^2=0,980$--$0,999$, alors que le champ instantané brut plafonne à $Q^2=0,923$, avec une racine de l'erreur quadratique moyenne (RMSE) 5,4 fois plus élevée. Parmi les grandeurs scalaires, les statistiques de traînée et de différence de pression sont bien reproduites par le métamodèle ($Q^2=0,95$--$1,00$), tandis que la portance maximale et sa valeur efficace ($Q^2=0,29$ et $0,07$) demeurent mal résolues sur le maillage \texttt{campaign} ; $C_{L,\max}$ a donc été écarté du calage en raison de son biais de \SI{-30}{\percent} sur ce maillage, illustrant l'intérêt des règles de bilan d'erreur et de transparence inscrites au cahier des charges. Le taux de couverture du calage a atteint 75\,\% et 83\,\%, sur seulement quatre vérités calculées sur maillage \texttt{fine}, un effectif trop réduit pour conclure.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{unsteady_phase_column.png}
+\caption{Le piège de phase dans l'étude instationnaire. (a)--(c)~Champs indépendants de la phase pour le premier point du plan d'expériences. (d)~Précision en validation croisée des métamodèles de champs POD--processus gaussiens : les représentations indépendantes de la phase et alignées en phase atteignent $Q^2\geq 0,98$, contre seulement $0,923$ pour le champ instantané brut (barre rouge). Figure retracée pour cet article à partir des sorties de l'étude.}
+\label{fig-phase}
+\end{figure}
+
+\subsection{Interventions humaines}
+Le superviseur a envoyé 18 messages durant la fenêtre de construction : la consigne initiale ; six autorisations de passage de jalon ; une décision relative aux ressources (maintenir le niveau de modèle et l'effort de raisonnement, le quota étant jugé acceptable, choix confirmé au jalon suivant) ; six demandes de suivi d'avancement ou de diagnostic d'exécution ; trois décisions de planification ou de périmètre ; et une demande portant sur la qualité d'usage (lisibilité en mode sombre de l'interface graphique et sauvegarde d'une simulation individuelle). Deux interventions de diagnostic ont eu un effet direct, en complément des relances du coordinateur auprès des quatre agents mis en attente sans message sur le tableau partagé. En vague~2, la demande du superviseur d'inspecter directement la machine virtuelle a permis de débloquer \texttt{ufe-unsteady} sans échanges supplémentaires avec le LLM. En vague~4, une inspection demandée par le superviseur a mis au jour deux processus orphelins, issus d'une exécution antérieure relancée, qui accaparaient environ 83\,\% de la puissance CPU et ont aussitôt été arrêtés. Le superviseur a également réordonné le travail en lançant les lots de la vague~5 en parallèle de la fin de la vague~4, dominée par le calcul, après avoir demandé au coordinateur de vérifier l'absence de conflits ; il a enfin \emph{ajouté} la vague consacrée à l'interface graphique tout en écartant l'extension multifidélité. Aucune de ces interventions n'a impliqué d'écrire du code ; toutes relevaient du jugement sur la conduite du processus (\cref{tab-sup}).
+
+\begin{table}[t]
+\centering
+\caption{Messages du superviseur pendant la fenêtre de construction, par catégorie}
+\label{tab-sup}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcL{0.55\columnwidth}@{}}
+\toprule
+\textbf{Catégorie} & \textbf{n} & \textbf{Exemples et effets} \\
+\midrule
+Consigne & 1 & cahier des charges, niveau de modèle, suivi de télémétrie et de quota \\
+Validation de jalon & 6 & initialisation de l'environnement et vagues 1, 2, 3, 4 et 6 \\
+Ressources & 1 & maintien du modèle et de l'effort après un bilan d'usage \\
+Suivi d'activité / diagnostic & 6 & contrôle direct de la VM débloquant un agent silencieux (V2 ; 4 agents relancés au total) ; arrêt de processus orphelins, $+83$\,\% de CPU libérés (V4) \\
+Planification / périmètre & 3 & V5 lancée en parallèle de V4 ; ajout de l'interface graphique, abandon du multifidélité \\
+Qualité d'usage & 1 & lisibilité du mode sombre, sauvegarde d'une simulation individuelle \\
+\midrule
+Total & 18 & sur 2\,h\,36\,min ; aucune ligne de code écrite par l'humain \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Audit a posteriori des défauts (QR4)}\label{sec-audit}
+À l'issue de la construction (conservée telle que produite au commit \texttt{eafa404}, suivie des commits de documentation post-construction du coordinateur \texttt{377ffd8}--\texttt{0a2788b}), une seconde session interactive menée avec un agent unique, sous la conduite du même praticien, a exploité et enrichi le logiciel (commits \texttt{98908c3}--\texttt{4f0b4a3}). Le \cref{tab-audit} recense les quatre défauts qui ont échappé aux jalons, aux côtés du seul déficit de précision déjà identifié et accepté au jalon~G2.
+
+\begin{table}[t]
+\centering
+\caption{Défauts et limites non résolues mis au jour après la construction}
+\label{tab-audit}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}L{0.40\columnwidth}L{0.21\columnwidth}L{0.31\columnwidth}@{}}
+\toprule
+\textbf{Défaut} & \textbf{Nature} & \textbf{Cause de non-détection aux jalons} \\
+\midrule
+Le pas de temps automatique ($0,5\,h_{\min}/U_{\max}$) diverge à $\Rey=100$ sur tous les maillages : le parcours instationnaire \emph{par défaut} de l'interface échoue & numérique latent & les tests et études passaient toujours un $\Delta t$ explicite \\
+Le guide de l'interface annonçait des tracés de vorticité et de lignes de courant inexistants & dérive documentaire & aucun oracle sur les affirmations en texte libre \\
+Le test de convergence du MCMC d'ensemble ($\hat R<1,05$) échoue dans un environnement neuf & sensibilité à l'environnement & environnement unique à versions figées \\
+Esperluettes interprétées comme raccourcis clavier dans 15 libellés Qt & présentation & les tests sans affichage ne contrôlent pas le rendu \\
+$C_{L,\max}$ inférieur de \SI{1,9}{\percent} à l'intervalle & précision & \emph{signalé} au jalon, puis accepté \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Le constat qui s'en dégage est instructif. Trois des quatre défauts passés au travers des mailles du filet sont apparus via l'atelier graphique, que le cahier des charges avait placé hors périmètre et qui ne disposait donc pas de son propre oracle d'acceptation. Plus généralement, les anomalies se concentrent là où \emph{aucun oracle indépendant n'existait} : réglages par défaut, documentation, rendu visuel. Le défaut de pas de temps en offre un exemple typique : le cœur numérique était bien vérifié, mais le parcours d'utilisation par défaut qu'emprunte en pratique un utilisateur ne l'était pas. Pour le recalibrer, il a fallu mesurer les limites de stabilité sur plusieurs niveaux de maillage et nombres de Reynolds : les simulations restaient stables pour $\Delta t\,U_{\max}/h_{\min}\le 0,175$--$0,28$ et divergeaient dès $0,21$ à $\Rey=129$, conduisant à la nouvelle règle $\Delta t=0,25\,h_{\min}/(1,5\,U_{\max})$. Une fois l'échec constaté par l'humain, le diagnostic par l'agent a été rapide ; mais le constat lui-même est venu de l'usage.
+
+L'audit a également mis en évidence une faiblesse des jalons eux-mêmes, indépendamment du logiciel produit : lorsque la dépendance optionnelle Qt était absente, les tests de l'interface graphique étaient ignorés silencieusement, de sorte qu'un jalon pouvait être \emph{satisfait de manière illusoire}.
+
+% ===========================================================================
+\section{Comptabilisation de l'effort et question de la compression (QR3)}
+
+\subsection{Consommation de tokens}
+À partir des grandeurs observables (environ 400 appels d'outils, \SI{760}{ko} de texte écrit sur disque et tailles habituelles de contexte), le coordinateur a estimé la consommation à $\approx 0,7$\,M de tokens en sortie (fourchette 0,5--0,9\,M), $\approx 8,5$\,M de tokens en entrée brute (6--12\,M) et $\approx 1,3$\,M de tokens en entrée hors cache. Le seul volume livré sur disque impose un plancher d'environ $0,19$\,M de tokens en sortie. Il s'agit d'estimations, et non de relevés facturés par la plateforme.
+
+\subsection{Effort humain équivalent}
+Interrogé sur l'effort humain équivalent nécessaire pour réaliser un logiciel de même envergure sans agents, le coordinateur a avancé les fourchettes suivantes : 250 à 400\,h pour un généraliste très rare maîtrisant les trois domaines, 450 à 900\,h pour un spécialiste confirmé de l'un d'eux, 350 à 600 heures-personnes pour une équipe de trois spécialistes, et 800 à \num{1500}\,h pour un doctorant en début de thèse. Le superviseur a jugé ces ordres de grandeur cohérents avec son expérience. À titre de point de repère, celui-ci avait auparavant développé seul, sans automatisation par LLM, un outil nettement plus simple : un solveur balistique d'équations différentielles ordinaires (EDO) reposant sur un schéma numérique élémentaire, une bibliothèque UQ couvrant environ un tiers des fonctionnalités d'\texttt{uqkit}, et une interface PyQt5 environ trois fois moins complète et aboutie. Ce travail avait demandé environ trois semaines à temps plein, soit 120 à 150\,h. Une simple extrapolation par un facteur trois conduit à 360--450\,h, alors même qu'elle ignore le fossé de complexité qui sépare un intégrateur d'EDO d'un solveur éléments finis de Navier--Stokes. Il ne s'agit que d'un souvenir isolé et non d'une mesure contrôlée, mais il suggère que l'ordre de grandeur des fourchettes ci-dessus est plausible. Nous soulignons néanmoins que ces intervalles ont été \emph{produits par le système même que nous évaluons} ; nous ne les employons donc qu'à titre de numérateur illustratif.
+
+\subsection{Périmètres de comptabilisation}
+Un facteur de compression rapporte l'effort humain $H$ requis sans agents à l'effort humain effectivement engagé avec eux. Comme le dénominateur dépend étroitement de ce que l'on inclut, nous considérons trois périmètres emboîtés :
+\begin{align}
+A_0 &= H / T_{\text{réel}} && \text{(construction seule)}, \nonumber\\
+A_1 &= H / (T_{\text{sup}} + T_{\text{rev}}) && \text{(ajout de la revue de code)}, \nonumber\\
+A_2 &= H / (T_{\text{sup}} + T_{\text{rev}} + T_{\text{spec}}) && \text{(ajout de la spécification)}. \nonumber
+\end{align}
+Les différents termes sont définis comme suit :
+\begin{itemize}
+\item $T_{\text{réel}}=2,54$\,h correspond à la durée réelle écoulée de la construction.
+\item $T_{\text{sup}}$, le temps de supervision, est pris égal à $T_{\text{réel}}$, comme si le superviseur avait été mobilisé en continu.
+\item $T_{\text{rev}}$ représente une revue de code experte hypothétique (qui n'a pas été réalisée) portant sur les \num{17342} lignes de code source et de tests. Sur la base d'un rythme supposé de 250 à 500 lignes par heure, cette revue représente 35 à 69\,h. Pour un code scientifique destiné à être exploité avec confiance, une relecture de cet ordre est incontournable~\cite{wilson2014best}.
+\item $T_{\text{spec}}$ désigne le temps nécessaire à la rédaction d'un cahier des charges riche en oracles. Nous retenons une fourchette de 8 à 40\,h, encadrant les $\approx$\SI{20}{h} de travail exploratoire dont la spécification est issue.
+\end{itemize}
+L'indicateur $A_1$ considère la spécification comme une donnée commune aux deux parcours (humain et agentique), tandis que $A_2$ l'impute exclusivement à la filière agentique.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=0.76\columnwidth, height=5.4cm, scale only axis=false,
+  xmode=log, xmin=1.5, xmax=800,
+  xtick={2,5,10,20,50,100,200,500},
+  xticklabels={2,5,10,20,50,100,200,500},
+  ymin=0.5, ymax=4.5,
+  ytick={1,2,3,4},
+  yticklabels={Doctorant,Équipe de 3,Spécialiste,Généraliste},
+  y tick label style={font=\footnotesize,align=right},
+  x tick label style={font=\footnotesize},
+  xlabel={facteur de compression $H/$(effort humain, filière agentique)},
+  xlabel style={font=\footnotesize,at={(axis description cs:0.35,-0.14)},anchor=north},
+  xmajorgrids, grid style={gray!25},
+  legend style={font=\footnotesize,at={(0.35,-0.28)},anchor=north,draw=none,legend columns=1},
+  legend cell align=left,
+  every axis plot/.append style={line width=3.2pt},
+]
+% A0 temps réel seul
+\addplot[color=gray!70] coordinates {(98,4.22) (157,4.22)};
+\addplot[color=blue!60] coordinates {(3.5,4.0) (10.7,4.0)};
+\addplot[color=red!70!black] coordinates {(2.2,3.78) (8.8,3.78)};
+\legend{$A_0$ : temps de construction seul, $A_1$ : + supervision + revue, $A_2$ : + spécification}
+\addplot[color=gray!70,forget plot] coordinates {(177,3.22) (354,3.22)};
+\addplot[color=blue!60,forget plot] coordinates {(6.3,3.0) (24.2,3.0)};
+\addplot[color=red!70!black,forget plot] coordinates {(4.0,2.78) (19.9,2.78)};
+\addplot[color=gray!70,forget plot] coordinates {(138,2.22) (236,2.22)};
+\addplot[color=blue!60,forget plot] coordinates {(4.9,2.0) (16.1,2.0)};
+\addplot[color=red!70!black,forget plot] coordinates {(3.1,1.78) (13.3,1.78)};
+\addplot[color=gray!70,forget plot] coordinates {(315,1.22) (591,1.22)};
+\addplot[color=blue!60,forget plot] coordinates {(11.1,1.0) (40.3,1.0)};
+\addplot[color=red!70!black,forget plot] coordinates {(7.1,0.78) (33.2,0.78)};
+\end{axis}
+\end{tikzpicture}
+\caption{Fourchettes du facteur de compression selon trois périmètres comptables (échelle logarithmique). Le facteur apparent d'environ 100 à 600 diminue d'un ordre de grandeur dès lors que l'on inclut la revue de code et la rédaction de la spécification.}
+\label{fig-compression}
+\end{figure}
+
+La \cref{fig-compression} présente le résultat, chaque intervalle combinant les valeurs extrêmes de $H$ et des durées supposées. Sur l'ensemble des quatre profils, le facteur s'étend de 98 à 591 lorsque l'on ne compte que la construction ($A_0$). Il tombe entre 3,5 et 40 dès que la revue de code est intégrée ($A_1$), puis entre 2,2 et 33 lorsque la rédaction de la spécification l'est également ($A_2$). Pour un spécialiste confirmé dans l'un des trois domaines, profil le plus proche de celui du superviseur, $A_2$ se situe entre 4 et 20. C'est donc la revue de code qui pèse le plus lourdement sur le bilan : son coût dépasse de plus d'un facteur dix le temps de construction lui-même. Ces ordres de grandeur demeurent indicatifs et varient naturellement selon le problème traité et l'expérience du superviseur.
+
+Trois remarques viennent nuancer ces résultats :
+\begin{enumerate}
+\item Un logiciel écrit à la main mériterait lui aussi une revue de code, de sorte que $A_1$ et $A_2$ pénalisent comparativement la filière agentique.
+\item À l'inverse, les valeurs de $H$ ont été estimées par le système même qui fait l'objet de l'évaluation.
+\item Le temps écoulé comporte un plancher incompressible que des agents plus rapides ne peuvent effacer : la construction a consommé \SI{1,7}{h} de temps CPU, principalement en simulations d'écoulement sur deux cœurs. À la manière de la loi d'Amdahl, la fraction dominée par le calcul physique borne l'accélération globale.
+\end{enumerate}
+
+% ===========================================================================
+\section{Discussion}
+
+\subsection{Ce qui semble avoir contribué à la réussite (QR2)}
+Une exécution unique sans variation expérimentale ne permet pas d'établir formellement des relations de causalité. Quatre facteurs paraissent néanmoins avoir joué un rôle déterminant, en plus de la construction exploratoire préalable dont la spécification est issue.
+
+\emph{Une spécification riche en oracles.} Chaque fonctionnalité majeure était associée à une référence externe que les agents pouvaient exécuter sans pouvoir la modifier : ordres de convergence MMS, intervalles publiés, indices de Sobol analytiques, lois a posteriori conjuguées. Le problème de génération libre s'est ainsi mué en une recherche guidée par un retour vérifiable, c'est-à-dire précisément le régime dans lequel les agents équipés d'outils sont les plus efficaces~\cite{yao2023react,shinn2023reflexion}.
+
+\emph{L'architecture traduite en tests.} En formulant dès la vague~0 l'isolement des paquets et l'interdiction des bibliothèques externes sous la forme d'un test d'inspection syntaxique (AST), la conformité architecturale est devenue une propriété vérifiée à chaque exécution de la suite de tests, indépendamment de la vigilance individuelle de chaque agent.
+
+\emph{Un découpage piloté par les interfaces avec propriété exclusive des fichiers.} Les contrats clés, tels que la convention de numérotation des nœuds $P_2/P_1$ (vague~1) ou l'objet d'état partagé de l'atelier graphique (vague~6), ont été arrêtés avant le démarrage des agents spécialisés. Associée à une attribution exclusive des fichiers, cette discipline a évité tout conflit de fusion et assuré une intégration immédiate. C'est le remède classique au surcoût de communication qui limite le passage à l'échelle des équipes humaines~\cite{brooks1975}, transposé aux agents.
+
+\emph{Des pièges nommés et des jalons successifs.} Signaler explicitement les écueils liés à la phase, à la bifurcation, à la topologie du maillage et au crime inverse a détourné les agents de fausses pistes bien connues, tandis que les jalons permettaient à l'humain de contrôler les chiffres, les ressources et le périmètre avant que les erreurs ou les coûts ne s'accumulent.
+
+Ces quatre leviers relèvent tous de la \emph{spécification et du processus}, apportés par l'expert humain autour du cœur automatisé. Quant au niveau de modèle, il n'a jamais été augmenté.
+
+\subsection{L'angle mort de la vérification}
+Les jalons ne vérifient que ce que le cahier des charges rend contrôlable. L'audit (\cref{tab-audit}) montre que les défauts résiduels se concentrent précisément dans les zones non couvertes par les jalons : réglages par défaut, documentation, rendu graphique et sensibilité à l'environnement. Deux mécanismes méritent une attention particulière. Le premier tient aux \emph{tests rédigés par les agents eux-mêmes} : chaque agent écrivait les tests qui devaient ensuite valider son propre code. Les oracles externes atténuent ce biais pour le cœur numérique, mais pas ailleurs ; le test de mutation~\cite{jia2011mutation} ou des suites de tests rédigées de manière indépendante rendraient les jalons nettement moins autoréférentiels. Le second mécanisme est celui de la \emph{réussite illusoire} : un test ignoré apparaît au vert. Les jalons devraient traiter les tests ignorés, les avertissements et les dépendances optionnelles manquantes comme des échecs, sauf dérogation explicite. Plus largement, le problème de l'oracle~\cite{barr2015oracle} devient le véritable goulot d'étranglement du logiciel scientifique agentique : lorsque la génération de code devient peu coûteuse, c'est la vérification fiable qui devient la véritable ressource rare.
+
+\subsection{L'érosion de l'expérience pratique}
+Nous n'avons pas mesuré l'effet qui suit, mais nous le soumettons à la réflexion. Le superviseur a obtenu un logiciel vérifié, mais sans acquérir l'expérience que procure habituellement sa fabrication : déboguer des jacobiens isoparamétriques, régler des lois de proposition MCMC ou découvrir empiriquement le piège de phase. On retrouve ici l'ironie de Bainbridge dans un cadre inédit~\cite{bainbridge1983}. Les compétences nécessaires pour rédiger la prochaine spécification riche en oracles, tout comme le coup d'œil qui permet de repérer un résultat plausible mais faux, s'acquièrent largement en écrivant et en mettant au point du code soi-même~-- un apprentissage que la délégation risque de laisser en friche. Un doctorant qui délèguerait une telle construction gagnerait peut-être plusieurs mois, mais se priverait d'une grande part de la formation que cet exercice aurait dû lui apporter ; en outre, le risque de confiance excessive et de baisse de vigilance~\cite{parasuraman1997} grandit à mesure que la qualité apparente des sorties s'élève. Trois garde-fous nous semblent envisageables : préserver délibérément des phases \og manuelles \fg{} dans la formation ; utiliser les logiciels construits par agents comme supports d'étude (en lisant, modifiant et mettant à l'épreuve le code généré) plutôt que comme des boîtes noires ; et laisser aux humains la responsabilité directe des oracles et des listes de pièges, ce qui impose un engagement constant avec la physique.
+
+\subsection{Portée du résultat}
+Le problème traité était \emph{bien posé}, solidement ancré dans la littérature, riche en solutions de référence, spécifié par un praticien expérimenté et d'une taille (environ \num{20000} lignes) compatible avec une seule séance de travail. Ces conditions sont particulièrement favorables. Les codes de recherche visant précisément à découvrir ce que doit être la bonne réponse, les problèmes mal posés, les logiciels de production maintenus sur le long terme et les vastes dépôts patrimoniaux~\cite{becker2025metr} se situent tous hors du champ des éléments apportés ici.
+
+% ===========================================================================
+\section{Recommandations pratiques}
+Le \cref{tab-reco} synthétise ces enseignements sous la forme d'une liste de contrôle destinée aux équipes souhaitant expérimenter des flux de travail agentiques en calcul scientifique. Sa première partie concerne le cahier des charges, la seconde les jalons ; il s'agit de pratiques suggérées par une étude de cas unique, et non de règles validées de manière générale. Comme ni les modèles ni les consignes (\emph{prompts}) n'ont fait l'objet de variations, cette grille ne se prononce pas à leur sujet.
+
+\begin{table}[t]
+\centering
+\caption{Liste de contrôle pour une construction agentique jalonnée par la spécification}
+\label{tab-reco}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}L{0.06\columnwidth}L{0.88\columnwidth}@{}}
+\toprule
+& \textbf{Cahier des charges} \\
+\midrule
+S1 & Associer chaque fonctionnalité à un oracle externe (solution manufacturée, intervalle de référence, statistique analytique). \\
+S2 & Nommer les pièges connus et préciser la représentation qui permet de les éviter (\eg grandeurs indépendantes de la phase). \\
+S3 & Formuler les règles d'architecture de sorte qu'elles soient testables automatiquement (isolement des imports, dépendances interdites). \\
+S4 & Spécifier les réglages par défaut et les parcours d'usage courants, et pas uniquement le cœur numérique. \\
+S5 & Distinguer clairement les données imposées par la physique (normatives) des choix de conception laissés libres. \\
+\midrule
+& \textbf{Jalons et conduite du processus} \\
+\midrule
+G1 & Arrêter les interfaces partagées avant chaque vague et attribuer aux agents des ensembles de fichiers disjoints. \\
+G2 & Traiter les tests ignorés, les dépendances optionnelles manquantes et les avertissements comme des échecs, sauf dérogation explicite. \\
+G3 & Mesurer la robustesse des tests (score de mutation), et non le seul statut succès/échec ; privilégier des tests rédigés indépendamment. \\
+G4 & Surveiller la machine elle-même, pas seulement les rapports des agents : les blocages silencieux et la contention CPU passent autrement inaperçus. \\
+G5 & Lancer les vérifications longues aux jalons, dans un environnement neuf, en journalisant les temps CPU et réel. \\
+G6 & Budgéter une revue de code experte du logiciel produit et en mesurer le coût réel. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Menaces à la validité}
+\emph{Validité de construit.} La notion de \og compression \fg{} donne un ordre de grandeur et non une mesure rigoureuse : l'effort humain de référence $H$ a été estimé par le système étudié lui-même, le rythme de revue de code repose sur une hypothèse et les volumes de tokens ne sont pas des relevés facturés. De même, le qualificatif \og vérifié \fg{} renvoie aux contrôles des \cref{tab-oracles,tab-verif}, mis en œuvre au moyen de tests largement rédigés par les agents eux-mêmes. Enfin, le nombre de lignes de code reste un indicateur imparfait de la valeur produite.
+
+\emph{Validité interne.} Le superviseur a rédigé le cahier des charges, encadré la construction et conduit la présente analyse, ce qui crée un risque de biais de confirmation. En outre, la spécification elle-même est issue d'une première construction exploratoire humain--LLM d'environ \SI{20}{h} sur le même problème : bien que l'essaim n'ait eu accès à aucun code antérieur, cet effet de \og second système \fg{} lui a fourni une liste de pièges et un contrat d'acceptation d'une précision inhabituelle dont ne bénéficierait pas une première tentative. Enfin, l'audit a posteriori a été mené avec l'aide d'un autre agent LLM, susceptible de partager certains angles morts avec les agents constructeurs.
+
+\emph{Validité externe.} Cette étude ne porte que sur une seule exécution, un seul problème, un seul superviseur, une seule plateforme d'orchestration et une seule famille de modèles. Le comportement des LLM étant non déterministe, une nouvelle exécution produirait un code différent et éventuellement d'autres résultats, sans qu'il soit possible d'estimer cette variance à partir de $n=1$.
+
+\emph{Fiabilité.} Les journaux de télémétrie, les commits et la restitution de la transcription de supervision sont publiés dans le dépôt, ce qui rend l'analyse traçable, même si la construction elle-même n'est pas reproductible à l'identique.
+
+% ===========================================================================
+\section{Conclusion et perspectives}
+Un essaim d'agents LLM jalonné par la spécification et supervisé par un seul expert a construit, en un après-midi, un solveur éléments finis vérifié, une bibliothèque de quantification des incertitudes, deux études UQ complètes et, sur demande ultérieure, un atelier graphique de bureau~-- un ensemble que nous estimons grossièrement représenter plusieurs mois de travail pour un spécialiste travaillant seul. Dans ce cadre, la réussite a reposé sur des oracles externes, une architecture traduite en tests, un découpage piloté par les interfaces et des jalons humains, sans jamais devoir recourir à un modèle supérieur. Le facteur de compression apparent dépend toutefois très fortement du périmètre comptable : intégrer la rédaction de la spécification et la revue de code le ramène d'une centaine à quelques unités ou une ou deux dizaines, ce qui demeurerait substantiel. Les activités qui restent humaines~-- concevoir les oracles et nommer les pièges avant la construction, puis inspecter ce que les oracles ne couvrent pas après coup~-- sont précisément celles qui exigent le plus d'expertise, une expertise que l'automatisation risque justement de ne plus permettre d'acquérir.
+
+Les travaux futurs devraient : (i)~répliquer de telles constructions afin d'en estimer la variance ; (ii)~les comparer à un groupe témoin humain (seul ou assisté par IA) travaillant sur le même cahier des charges ; (iii)~soumettre le code généré à une revue en aveugle par des experts du domaine en mesurant l'effort de relecture ; (iv)~intégrer aux jalons des scores de mutation ainsi qu'une règle assimilant tout test ignoré à un échec ; et (v)~mesurer explicitement l'effort de spécification, puisqu'il constitue désormais l'apport humain dominant.
+
+\section*{Disponibilité des données}
+Le code source, le cahier des charges (\path{docs/SPEC_HIGH_LEVEL.md}), la télémétrie (\path{docs/telemetry.jsonl}), le journal de construction, la synthèse de télémétrie, la transcription de la supervision et les scripts produisant les figures sont disponibles sur la branche \texttt{autom-build} du dépôt \href{https://github.com/wfauriat/uqfe}{github.com/wfauriat/uqfe}.
+
+\section*{Recours aux outils d'intelligence artificielle}
+Le logiciel étudié ici a été construit par des agents LLM, selon le protocole décrit dans l'article. Le manuscrit anglais d'origine a été rédigé avec l'assistance d'un LLM (Claude, Anthropic) à partir des journaux et documents du dépôt, sous la direction de l'auteur, qui en assume l'entière responsabilité ; le même assistant a réalisé l'audit a posteriori et les corrections partielles présentés à la \cref{sec-audit}. La présente version française a été traduite et révisée à partir de ce manuscrit avec l'assistance d'un LLM, sous le contrôle de l'auteur.
+
+\shorthandoff{:;?!}
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}
