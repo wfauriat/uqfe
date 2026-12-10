@@ -319,7 +319,7 @@ Total & 18 & over 2\,h\,36\,min; no code written by the human \\
 \end{table}
 
 \subsection{Post-hoc defect audit (RQ4)}\label{sec:audit}
-After the build, a second, interactive single-agent session, supervised by the same practitioner, used and extended the artefact. \Cref{tab:audit} lists the four defects that escaped the gates alongside the one known accuracy deficit accepted at Gate~G2.
+After the build, a second, interactive single-agent session, supervised by the same practitioner, used and extended the artefact. Its changes follow commit \texttt{eafa404}, which preserves the artefact as built, and end at commit \texttt{4f0b4a3}. \Cref{tab:audit} lists the four defects that escaped the gates alongside the one known accuracy deficit accepted at Gate~G2.
 
 \begin{table}[t]
 \centering
@@ -494,7 +494,7 @@ Future studies should (i)~replicate builds to estimate variance; (ii)~compare wi
 The source code, specification (\texttt{docs/SPEC\_HIGH\_LEVEL.md}), telemetry (\texttt{docs/telemetry.jsonl}), build log, telemetry digest, supervision transcript and the scripts used to produce the figures are available on branch \texttt{autom-build} of the study repository.
 
 \section*{Use of AI Tools}
-The artefact studied here was built by LLM agents, as described. This manuscript was drafted with the assistance of an LLM (Claude, Anthropic) from the repository's logs and documents, under the author's direction; the author is responsible for its content. The same assistant performed the post-hoc audit and fixes of \cref{sec:audit}.
+The artefact studied here was built by LLM agents, as described. This manuscript was drafted with the assistance of an LLM (Claude, Anthropic) from the repository's logs and documents, under the author's direction; the author is responsible for its content. The same assistant performed the post-hoc audit and partial fixes of \cref{sec:audit}.
 
 \bibliographystyle{IEEEtran}
 \bibliography{refs}
