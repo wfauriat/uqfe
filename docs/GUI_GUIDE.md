@@ -8,10 +8,10 @@ The **UQ-FE Workbench** is a desktop PySide6 + Matplotlib application for runnin
 
 ### Pull the branch
 ```bash
-git clone https://github.com/wfauriat/test_cloud_code.git
-cd test_cloud_code
-git checkout uqfe-autom
-git pull origin uqfe-autom
+git clone https://github.com/wfauriat/uqfe.git
+cd uqfe
+git checkout autom-build
+git pull origin autom-build
 ```
 
 ### Install dependencies with `uv`

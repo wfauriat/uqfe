@@ -7,7 +7,7 @@ Desktop PySide6 GUI wrapping the owned 2D Navier–Stokes finite-element solver 
 ## Installation & Launch (Linux / macOS)
 
 ```bash
-git checkout uqfe-autom && git pull
+git checkout autom-build && git pull
 uv sync --extra gui
 uv run uqfe-gui
 ```

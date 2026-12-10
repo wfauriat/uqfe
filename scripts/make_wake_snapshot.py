@@ -112,31 +112,38 @@ def plot(level: str, t_end: float, vort_clip: float = 45.0) -> None:
     t_shown = meta["t_end"]
     om = np.clip(omega, -vort_clip, vort_clip)
     plt.rcParams.update({"font.family": ["Inter", "DejaVu Sans"], "font.size": 9})
+    # The English figure is drawn at IEEE column width, so font sizes are printed sizes.
+    en_rc = {"font.size": 7, "xtick.labelsize": 7, "ytick.labelsize": 7, "axes.linewidth": 0.6}
 
-    # --- English 3-panel figure
-    fig, axes = plt.subplots(3, 1, figsize=(10.5, 7.2), dpi=180, facecolor="white")
+    # --- English 3-panel figure (single column)
     s_hi = 0.4 * np.ceil(speed.max() / 0.4)
     p_lo, p_hi = 0.6 * np.floor(p.min() / 0.6), 0.6 * np.ceil(p.max() / 0.6)
     panels = [
-        (speed, SPEED_CMAP, np.linspace(0, s_hi, 21), np.arange(0, s_hi + 1e-9, 0.4), "|u|",
-         f"Velocity magnitude, t = {t_shown:.2f} s (Re = 100, {level} mesh)"),
-        (om, VORT_CMAP, np.linspace(-vort_clip, vort_clip, 25), np.arange(-45, 46, 15), "ω",
-         f"Vorticity ω = ∂v/∂x − ∂u/∂y: alternating vortex street (clipped at ±{vort_clip:g})"),
-        (p, PRES_CMAP, np.linspace(p_lo, p_hi, 21), np.arange(p_lo, p_hi + 1e-9, 0.6), "p",
-         "Pressure (relative to outlet)"),
+        (speed, SPEED_CMAP, np.linspace(0, s_hi, 21), np.linspace(0, s_hi, 3),
+         f"(a) Velocity magnitude |u|, t = {t_shown:.0f} s"),
+        (om, VORT_CMAP, np.linspace(-vort_clip, vort_clip, 25), np.array([-vort_clip, 0, vort_clip]),
+         f"(b) Vorticity ω (clipped at ±{vort_clip:g})"),
+        (p, PRES_CMAP, np.linspace(p_lo, p_hi, 21), np.array([p_lo, 0, p_hi]),
+         "(c) Pressure p (relative to outlet)"),
     ]
-    for ax, (f, cmap, levels, ticks, lab, title) in zip(axes, panels, strict=True):
-        cs = ax.tricontourf(tri, f, levels=levels, cmap=cmap, extend="both")
-        _cylinder(ax)
-        _style(ax)
-        ax.set_title(title, loc="left", fontsize=10, weight="bold")
-        cb = fig.colorbar(cs, ax=ax, fraction=0.025, pad=0.015, ticks=ticks)
-        cb.ax.set_yticklabels([f"{t:g}" for t in ticks])
-        cb.set_label(lab)
-    fig.tight_layout()
-    FIG_EN.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(FIG_EN, dpi=180, bbox_inches="tight")
-    plt.close(fig)
+    with plt.rc_context(en_rc):
+        fig, axes = plt.subplots(3, 1, figsize=(3.5, 2.8), facecolor="white", layout="constrained")
+        for ax, (f, cmap, levels, ticks, title) in zip(axes, panels, strict=True):
+            cs = ax.tricontourf(tri, f, levels=levels, cmap=cmap, extend="both")
+            _cylinder(ax)
+            _style(ax)
+            ax.set_yticks([0, 0.2, 0.4])
+            ax.set_xticks(np.arange(0, 2.1, 0.5))
+            ax.tick_params(length=2, pad=1)
+            if ax is not axes[-1]:
+                ax.set_xticklabels([])
+            ax.set_title(title, loc="left", fontsize=8, pad=2)
+            cb = fig.colorbar(cs, ax=ax, fraction=0.04, pad=0.02, aspect=8, ticks=ticks)
+            cb.ax.set_yticklabels([f"{t:g}" for t in ticks])
+            cb.ax.tick_params(length=2, pad=1)
+        FIG_EN.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(FIG_EN, dpi=400)
+        plt.close(fig)
 
     # --- French 2-panel hook visual
     fig, axes = plt.subplots(2, 1, figsize=(10.5, 4.55), dpi=200, facecolor="white")
