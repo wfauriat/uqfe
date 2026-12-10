@@ -445,7 +445,7 @@ The target was a \emph{well-posed}, literature-grounded problem with abundant re
 
 % ===========================================================================
 \section{Practical Recommendations}
-\Cref{tab:reco} condenses the lessons into a checklist for teams that want to use agentic workflows for scientific code. Its first half concerns the specification, its second half the gates; these are practices suggested by one build, not validated rules. Models and prompts were not varied, so the checklist says nothing about them.
+\Cref{tab:reco} condenses some possible lessons into a checklist for teams that want to use agentic workflows for scientific code. Its first half concerns the specification, its second half the gates; these are practices suggested by one build, not validated rules. Models and prompts were not varied, so the checklist says nothing about them.
 
 \begin{table}[t]
 \centering
@@ -486,7 +486,7 @@ G6 & Budget expert review of the produced code, and record its cost. \\
 
 % ===========================================================================
 \section{Conclusion and Outlook}
-A specification-gated swarm of LLM agents, supervised by one expert, built in one afternoon a verified FEM solver, a UQ library, two UQ studies and, on a later request, a desktop workbench, work that we roughly estimate at months for a human specialist. In this setting, the build was enabled by external oracles, architecture written as tests, interface-first decomposition and human gates, with a model tier that was never raised. The headline compression depends strongly, however, on the accounting boundary: counting specification and review brings it from about 100-fold down to single or low double digits, which would still be substantial. The work that remains human, writing oracles and naming hazards before the build and checking what the oracles do not cover after it, is the work that requires the most expertise, and it is expertise that automation may stop training.
+A specification-gated swarm of LLM agents, supervised by one expert, built in a couple of hours a verified FEM solver, a UQ library, two UQ studies and, on a later request, a desktop workbench, work that we roughly estimate at months for a human specialist, to reach equivalent end quality. In this setting, the build was enabled by external oracles, architecture requirements enforced by tests, interface-first decomposition and human gates, with a model tier that was never raised above medium effort. The potential compression factor depends strongly, however, on the accounting boundary: counting specification and review work may bring it from about 100-fold down to single or low double digits, which is still substantial. The work that remains human, writing oracles and naming hazards before the build and checking what the oracles do not cover after it, is the work that requires the most expertise, and it is expertise that automation may stop training.
 
 Future studies should (i)~replicate builds to estimate variance; (ii)~compare with a human or human+assistant control on the same specification; (iii)~have generated code reviewed blind by domain experts, recording review effort; (iv)~add mutation scores and skip-as-failure rules to gates; and (v)~measure specification effort explicitly, since it is the dominant human input.
 
