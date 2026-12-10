@@ -41,7 +41,7 @@
 \maketitle
 
 \begin{abstract}
-Agents based on large language models (LLMs) can now read, write, execute and test code in a closed loop, and multi-agent orchestration lets several such agents work in parallel under a coordinating agent. Whether this can produce \emph{scientific} software, whose correctness hinges on numerical accuracy and whose failure modes are subtle, remains largely anecdotal. We report an instrumented single-run case study in which one coordinating agent and fifteen ephemeral worker agents, supervised by one senior practitioner, built, from a 170-line specification, a two-dimensional $P_2/P_1$ finite-element incompressible Navier--Stokes solver, a solver-independent uncertainty-quantification (UQ) library, two end-to-end UQ studies and, on a further request made during the build, a six-tab desktop workbench: about \num{20000} lines of code, tests and documentation in 2\,h\,32\,min of wall-clock time. The solver reproduced 7 of 8 reference quantities of the Sch\"afer--Turek DFG cylinder benchmarks, and all method-of-manufactured-solutions convergence orders. We analyse which properties of the specification and of the orchestration protocol made success possible (executable acceptance oracles, architectural rules encoded as tests, interface-first decomposition with disjoint file ownership, and gated waves of work) and we audit some defects that passed every gate. Finally, we show that the apparent time compression, about 100-fold when measured on wall-clock time, falls to roughly 2- to 40-fold once specification writing, supervision and expert code review are charged to the agentic path, and we discuss the cost of automation in lost tacit expertise. We argue that the decisive human contribution moves upstream, into oracle-rich specification, and downstream, into verification, and that both are harder to automate than coding itself.
+Agents based on large language models (LLMs) can now read, write, execute and test code in a closed loop, and multi-agent orchestration lets several such agents work in parallel under a coordinating agent. Whether this can produce \emph{scientific} software, whose correctness hinges on numerical accuracy and whose failure modes are subtle, remains largely anecdotal. We report an instrumented single-run case study in which one coordinating agent and fifteen ephemeral worker agents, supervised by one senior practitioner, built, from a 170-line specification, a two-dimensional $P_2/P_1$ finite-element incompressible Navier--Stokes solver, a solver-independent uncertainty-quantification (UQ) library, two end-to-end UQ studies and, on a further request made during the build, a six-tab desktop workbench: about \num{20000} lines of code, tests and documentation in 2\,h\,32\,min of wall-clock time. The solver reproduced 7 of 8 reference quantities of the Sch\"afer--Turek DFG cylinder benchmarks, and all method-of-manufactured-solutions convergence orders. We describe the features of the specification and orchestration protocol that appear to have enabled the build to reach its intended goal (executable acceptance oracles, architectural rules encoded as tests, interface-first decomposition with disjoint file ownership, and gated waves of work) and we audit some defects that passed every gate. Finally, our rough estimates suggest that the apparent time compression, about 100-fold on wall-clock time, falls to roughly 2- to 40-fold once specification writing, supervision and expert code review are charged to the agentic path. We also discuss the possible cost of automation in lost tacit expertise. We argue that the decisive human contribution moves upstream, into oracle-rich specification, and downstream, into verification, and that both are harder to automate than coding itself.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -54,21 +54,24 @@ Agentic software engineering, large language models, multi-agent systems, scient
 
 Scientific software is a demanding test case for this technology. Its correctness is defined numerically, often without an exact expected output (the \emph{oracle problem}~\cite{barr2015oracle,kanewala2014}). Errors can be silent: a wrong boundary-condition lifting or an inconsistent force evaluation yields plausible but wrong numbers. Its verification relies on specialised practices, such as the method of manufactured solutions (MMS) and benchmark comparison~\cite{roache1998,salari2000,oberkampf2010}. And it typically requires several kinds of expertise at once.
 
-This paper reports a single, instrumented build in which an orchestrated swarm of LLM agents constructed such a system from a short (170-line) but carefully curated specification, under the supervision of one senior practitioner. We treat the build as an \emph{exploratory case study}, not a benchmark: with one run, the contribution is evidence of feasibility, a characterisation of the conditions that enabled it, and a critical accounting of its cost. We address four research questions:
+This paper reports a single, instrumented build in which an orchestrated swarm of LLM agents constructed such a system from a short (170-line) but carefully curated specification, under the supervision of one senior practitioner. We treat the build as a \emph{proof of concept} and a basis for open reflection, not as an empirical characterisation: it is a single run, its effort figures are rough estimates, and its code has not been independently reviewed. Its contribution is to show that such a build is feasible, to describe the setting in which it worked, and to discuss what it may cost. We address four research questions:
 \begin{itemize}
 \item[\textbf{RQ1}] Can a gated multi-agent workflow produce verified scientific software of non-trivial breadth, and to what quality?
-\item[\textbf{RQ2}] Which properties of the specification and the orchestration protocol enabled success?
+\item[\textbf{RQ2}] Which features of the specification and the orchestration protocol appear to have enabled the build to reach its intended goal?
 \item[\textbf{RQ3}] What effort compression does the workflow deliver, and how sensitive is that figure to what is counted (agent time, specification time, verification time)?
 \item[\textbf{RQ4}] What residual risks remain, in particular defects that escape the gates and the erosion of human expertise?
 \end{itemize}
 
-Our contributions are: (i)~a fully logged case study (telemetry, version history, supervision transcript) with the artefact itself; (ii)~a description of a \emph{specification-gated} orchestration protocol and the specification properties that made it work; (iii)~a post-hoc audit of the defects that the gates missed; and (iv)~an explicit effort-accounting discussion that shows how strongly the time compression -- or expected productivity gain -- depends on the accounting boundary.
+Our contributions are: (i)~a fully logged case study (telemetry, version history, supervision transcript) with the artefact itself; (ii)~a description of a \emph{specification-gated} orchestration protocol and of the specification it relied on; (iii)~a post-hoc audit of the defects that the gates missed; and (iv)~an explicit effort-accounting discussion that shows how strongly the time compression -- or expected productivity gain -- depends on the accounting boundary.
 
 % ===========================================================================
 \section{Background and Related Work}
 
 \paragraph*{LLM agents for software engineering}
 ReAct-style agents alternate reasoning steps with actions such as file edits and command execution, observing results before the next step~\cite{yao2023react}; self-reflection on failures improves subsequent attempts~\cite{shinn2023reflexion}. Benchmarks such as SWE-bench measure issue resolution in real repositories~\cite{jimenez2024swebench}, and agent--computer interfaces substantially affect success rates~\cite{yang2024sweagent}. Multi-agent systems assign roles (product manager, architect, engineer, tester) and exchange structured artefacts~\cite{hong2024metagpt,qian2024chatdev}, or let agents converse under programmable patterns~\cite{wu2023autogen}. These works mostly target general-purpose software, where unit tests or issue reproductions provide the oracle.
+
+\paragraph*{LLM agents for scientific computing}
+Recent multi-agent systems drive existing solvers from natural-language prompts, for instance OpenFOAM~\cite{chen2024metaopenfoam,yue2025foamagent}, and fine-tuned agentic models generate finite-element scripts on top of FEniCS~\cite{deotale2026allfem}. Writing research code from scientific descriptions has proved much harder, as an early benchmark showed~\cite{tian2024scicode}. Checking such code is also delicate: on PDE tasks, a coding agent was observed to pass some tests by returning the exact solution without solving the equation~\cite{linghu2026shortcuts}. In contrast with the solver-driving systems, the present build asked the agents to write the solver and the UQ methods themselves, with established frameworks banned.
 
 \paragraph*{Verification of scientific software}
 Code verification establishes that a discretisation converges at its theoretical order, typically by MMS~\cite{roache1998,salari2000}. Validation compares against physical or reference data~\cite{oberkampf2010}. Systematic reviews identify the absence of oracles, approximation error and the need for domain expertise as the main obstacles to testing scientific software~\cite{kanewala2014}; general best practices emphasise automated testing and incremental, reviewed development~\cite{wilson2014best}. Mutation testing assesses whether a test suite would detect injected faults~\cite{jia2011mutation}.
@@ -165,7 +168,7 @@ Engineering hygiene & Fast suite $<2$\,min; linter clean; configuration hashing 
 \end{figure}
 
 \subsection{Infrastructure and instrumentation}
-All work ran in an isolated cloud virtual machine (Ubuntu 24.04, 2 vCPUs, 7.8\,GiB RAM, Python 3.12 managed by \texttt{uv}), using the Google Antigravity platform and its web interface. During the build, the supervisor interacted with the agents only through the coordinator's chat in that interface. Late in the build, the desktop workbench (GUI) was also driven ``by hand'' on the supervisor's machine, from a clone of the Git repository, without reading the code, only its outputs and by-products. Three data sources were retained: (i)~a JSON-lines telemetry log (28 events at the end of the build) with UTC timestamps, wall-clock and CPU seconds per agent and phase; (ii)~the Git history (seven commits across the waves, with Waves~4--5 combined and a Wave~6 polish commit); and (iii)~the supervision transcript. LLM token counters were \emph{not} observable from inside the VM; token figures below are explicitly estimates.
+All work ran in an isolated cloud virtual machine (Ubuntu 24.04, 2 vCPUs, 7.8\,GiB RAM, Python 3.12 managed by \texttt{uv}), using the Google Antigravity platform and its web interface. During the build, the supervisor interacted with the agents only through the coordinator's chat in that interface. Late in the build, the desktop workbench (GUI) was also driven ``by hand'' on the supervisor's machine, from a clone of the Git repository, without reading the code, only its outputs and by-products. Three data sources were retained: (i)~a JSON-lines telemetry log (28 events at the end of the build) with UTC timestamps, wall-clock and CPU seconds per agent and phase; (ii)~the Git history (seven commits across the waves, with Waves~4--5 combined and a Wave~6 polish commit); and (iii)~an HTML rendering of the supervision transcript, in which the dialogue was transcribed by the coordinator agent. LLM token counters were \emph{not} observable from inside the VM; token figures below are explicitly estimates.
 
 % ===========================================================================
 \section{Results}
@@ -304,7 +307,7 @@ The supervisor sent 18 messages during the build window: the initial brief; six 
 \textbf{Category} & \textbf{n} & \textbf{Examples / effect} \\
 \midrule
 Brief & 1 & specification, model tier, telemetry and quota reporting \\
-Gate approval & 6 & go-ahead; Waves 1, 2, 3, 4, 6 \\
+Gate approval & 6 & environment set-up and Waves 1, 2, 3, 4, 6 \\
 Resource & 1 & keep tier and effort after a usage report \\
 Liveness / diagnosis & 6 & direct VM check unblocked silent worker (W2; 4 workers nudged total); orphan processes killed, +83\% CPU (W4) \\
 Planning / scope & 3 & W5 run concurrently with W4; GUI added, multi-fidelity dropped \\
@@ -361,7 +364,7 @@ The terms are as follows.
 \begin{itemize}
 \item $T_{\text{wall}}=2.54$\,h is the elapsed build time.
 \item $T_{\text{sup}}$, the supervision time, is taken equal to $T_{\text{wall}}$, as if the supervisor had been engaged throughout.
-\item $T_{\text{rev}}$ is an expert review of the \num{17342} lines of source and tests. At an assumed 250--500 lines/h, this is 35--69\,h. For scientific code that will be relied upon, some such review is unavoidable~\cite{wilson2014best}.
+\item $T_{\text{rev}}$ is a hypothetical expert review (none was performed) of the \num{17342} lines of source and tests. At an assumed 250--500 lines/h, this is 35--69\,h. For scientific code that will be relied upon, some such review is unavoidable~\cite{wilson2014best}.
 \item $T_{\text{spec}}$ is the time needed to write an oracle-rich specification. We assume 8--40\,h, a range around the $\approx$\SI{20}{h} of exploratory work from which the brief was distilled.
 \end{itemize}
 $A_1$ treats the specification as given to both the human and the agents, whereas $A_2$ charges it to the agentic path alone.
@@ -406,7 +409,7 @@ $A_1$ treats the specification as given to both the human and the agents, wherea
 \label{fig:compression}
 \end{figure}
 
-\Cref{fig:compression} shows the result; each range combines the extreme values of $H$ and of the assumed times. Across the four profiles, the factor is 98--591 when only the build is counted ($A_0$). It falls to 3.5--40 once review is charged ($A_1$), and to 2.2--33 when the specification is charged as well ($A_2$). For a senior specialist in one of the three domains, the profile closest to the supervisor's, $A_2$ gives 4--20. Review is thus what moves the result most: it exceeds the build time by more than a factor of ten.
+\Cref{fig:compression} shows the result; each range combines the extreme values of $H$ and of the assumed times. Across the four profiles, the factor is 98--591 when only the build is counted ($A_0$). It falls to 3.5--40 once review is charged ($A_1$), and to 2.2--33 when the specification is charged as well ($A_2$). For a senior specialist in one of the three domains, the profile closest to the supervisor's, $A_2$ gives 4--20. Review is thus what moves the result most: it exceeds the build time by more than a factor of ten. These factors are indicative, and can be expected to vary with the problem and with the supervisor's expertise.
 
 Three remarks qualify these numbers.
 \begin{enumerate}
@@ -418,8 +421,8 @@ Three remarks qualify these numbers.
 % ===========================================================================
 \section{Discussion}
 
-\subsection{Why the build succeeded (RQ2)}
-We attribute first-pass success across six waves to four properties, which reinforce one another.
+\subsection{What appears to have helped (RQ2)}
+A single run with nothing varied cannot establish what caused the outcome. We nevertheless see four features that plausibly helped, in addition to the prior exploratory build from which the specification was distilled.
 
 \emph{Oracle-rich specification.} Every major capability came with an external reference that the agents could run but not adjust: MMS orders, published intervals, analytic Sobol indices, conjugate posteriors. This turned a generation problem into a search guided by verifiable feedback, which is the regime in which tool-using agents are strongest~\cite{yao2023react,shinn2023reflexion}.
 
@@ -427,22 +430,22 @@ We attribute first-pass success across six waves to four properties, which reinf
 
 \emph{Interface-first decomposition with disjoint ownership.} Contracts such as the $P_2/P_1$ node-ordering convention (Wave~1) or the shared GUI state object (Wave~6) were fixed before workers started. Combined with exclusive file ownership, this produced zero merge conflicts and immediate integration. This is the classical remedy for the communication overhead that limits team scaling~\cite{brooks1975}, applied to agents.
 
-\emph{Named hazards and staged gates.} Naming the phase, bifurcation, topology and inverse-crime traps avoided whole waves of plausible but doomed work, and gates let a human check numbers, resources and scope before costs compounded.
+\emph{Named hazards and staged gates.} Naming the phase, bifurcation, topology and inverse-crime traps steered the agents away from known traps, and gates let a human check numbers, resources and scope before costs compounded.
 
-All four are \emph{specification and process} properties, supplied by the human expert before or around the automated core. The model tier was never raised.
+All four belong to the \emph{specification and the process}, supplied by the human expert around the automated core. The model tier was never raised.
 
 \subsection{The verification gap}
 Gates verify what the specification makes checkable. The audit (\cref{tab:audit}) shows that the remaining defects lie in the complement: defaults, prose, rendering and environment. Two mechanisms deserve attention. First, \emph{self-authored tests}: workers wrote the tests that gated their own code. External oracles mitigate this for the numerical core but not elsewhere; mutation testing~\cite{jia2011mutation} or independently authored test suites would make gates less self-referential. Second, \emph{vacuous success}: a skipped test is green. Gates should treat skips, warnings and missing optional dependencies as failures unless explicitly waived. More generally, the oracle problem~\cite{barr2015oracle} becomes the bottleneck of agentic scientific software: cheap generation shifts the scarce resource to trustworthy checking.
 
 \subsection{Loss of experience}
-The supervisor received a verified artefact but did not acquire the experience of building it: debugging isoparametric Jacobians, tuning MCMC proposals, or discovering the phase hazard empirically. This is Bainbridge's irony in a new setting~\cite{bainbridge1983}. The skills needed to write the next oracle-rich specification, and to recognise a plausible but wrong result, are exactly those that hand-written code develops and automation removes. A PhD student who delegates the build saves months but forgoes much of the formation that the build would have provided; the risk of complacent reliance~\cite{parasuraman1997} grows with the quality of the output. We see three mitigations: deliberate ``manual'' phases in training; agentic builds used as material for study (reading, modifying, breaking the generated code) rather than as black boxes; and keeping humans responsible for oracles and hazard lists, which forces engagement with the physics.
+We did not measure the following effect; we raise it for reflection. The supervisor received a verified artefact but did not acquire the experience of building it: debugging isoparametric Jacobians, tuning MCMC proposals, or discovering the phase hazard empirically. This is Bainbridge's irony in a new setting~\cite{bainbridge1983}. The skills needed to write the next oracle-rich specification, and to recognise a plausible but wrong result, are largely those that writing code by hand develops, and that delegation may leave unpractised. A PhD student who delegates the build may save months but would forgo much of the training that the build would have provided; the risk of complacent reliance~\cite{parasuraman1997} grows with the quality of the output. We see three mitigations: deliberate ``manual'' phases in training; agentic builds used as material for study (reading, modifying, breaking the generated code) rather than as black boxes; and keeping humans responsible for oracles and hazard lists, which forces engagement with the physics.
 
 \subsection{Scope of the result}
 The target was a \emph{well-posed}, literature-grounded problem with abundant reference solutions, specified by a senior practitioner, at a size (about 20k lines) that fits in one session. These conditions are favourable. Research code whose purpose is to discover what the right answer is, ill-posed problems, long-lived production code and large legacy repositories~\cite{becker2025metr} are all outside the evidence presented here.
 
 % ===========================================================================
 \section{Practical Recommendations}
-\Cref{tab:reco} condenses the lessons into a checklist for teams that want to use agentic workflows for scientific code. Its first half concerns the specification, its second half the gates; it deliberately contains no recommendation about models or prompts, which mattered least in this study.
+\Cref{tab:reco} condenses the lessons into a checklist for teams that want to use agentic workflows for scientific code. Its first half concerns the specification, its second half the gates; these are practices suggested by one build, not validated rules. Models and prompts were not varied, so the checklist says nothing about them.
 
 \begin{table}[t]
 \centering
@@ -473,17 +476,17 @@ G6 & Budget expert review of the produced code, and record its cost. \\
 \end{table}
 
 \section{Threats to Validity}
-\emph{Construct validity.} ``Compression'' compares estimated human effort with measured agentic time; the numerators are estimates produced by the system under study. Token counts are estimated, not billed. Lines of code are an imperfect proxy for value.
+\emph{Construct validity.} ``Compression'' is an order-of-magnitude indication, not a measurement: the human effort $H$ was estimated by the system under study, the review rate is assumed, and token counts are not billed figures. ``Verified'' refers to the checks of \cref{tab:oracles,tab:verif}, run through tests largely written by the agents themselves. Lines of code are an imperfect proxy for value.
 
-\emph{Internal validity.} The supervisor wrote the specification, supervised the build and co-authored this analysis, which creates a risk of confirmation bias. Furthermore, the specification itself was distilled from a prior $\approx$\SI{20}{h} exploratory human--LLM build of the same problem; although the swarm had no access to that earlier code, this ``second-system'' provenance gave it an unusually sharp hazard list and acceptance contract that a first-attempt build would not enjoy. The post-hoc audit was performed with another LLM agent, which may share blind spots with the builders.
+\emph{Internal validity.} The supervisor wrote the specification, supervised the build and authored this analysis, which creates a risk of confirmation bias. Furthermore, the specification itself was distilled from a prior $\approx$\SI{20}{h} exploratory human--LLM build of the same problem; although the swarm had no access to that earlier code, this ``second-system'' provenance gave it an unusually sharp hazard list and acceptance contract that a first-attempt build would not enjoy. The post-hoc audit was performed with another LLM agent, which may share blind spots with the builders.
 
 \emph{External validity.} One run, one problem, one supervisor, one orchestration platform and one model family. LLM behaviour is non-deterministic: a rerun would produce different code and possibly different outcomes, and we cannot estimate that variance from $n=1$.
 
-\emph{Reliability.} All raw data (telemetry, commits, transcript) are public in the repository, so the analysis is reproducible, although the build itself is not.
+\emph{Reliability.} Telemetry, commits and the rendered supervision transcript are public in the repository, so the analysis can be traced, although the build itself cannot be reproduced.
 
 % ===========================================================================
 \section{Conclusion and Outlook}
-A specification-gated swarm of LLM agents, supervised by one expert, built in one afternoon a verified FEM solver, a UQ library, two UQ studies and, on a later request, a desktop workbench, work that would take a human specialist months. The enabling factors were properties of the specification and process, not of model scale: external oracles, architecture written as tests, interface-first decomposition and human gates. The headline compression is, however, largely an artefact of the accounting boundary. Counting specification and review brings it from $\sim10^2$ to single or low double digits, which is still substantial. The work that remains human, writing oracles and naming hazards before the build and checking what the oracles do not cover after it, is the work that requires the most expertise, and that expertise is the one automation stops training.
+A specification-gated swarm of LLM agents, supervised by one expert, built in one afternoon a verified FEM solver, a UQ library, two UQ studies and, on a later request, a desktop workbench, work that we roughly estimate at months for a human specialist. In this setting, the build was enabled by external oracles, architecture written as tests, interface-first decomposition and human gates, with a model tier that was never raised. The headline compression depends strongly, however, on the accounting boundary: counting specification and review brings it from about 100-fold down to single or low double digits, which would still be substantial. The work that remains human, writing oracles and naming hazards before the build and checking what the oracles do not cover after it, is the work that requires the most expertise, and it is expertise that automation may stop training.
 
 Future studies should (i)~replicate builds to estimate variance; (ii)~compare with a human or human+assistant control on the same specification; (iii)~have generated code reviewed blind by domain experts, recording review effort; (iv)~add mutation scores and skip-as-failure rules to gates; and (v)~measure specification effort explicitly, since it is the dominant human input.
 
