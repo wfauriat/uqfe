@@ -104,9 +104,15 @@ Optimisation "by hand": move the design values and watch fields and QoIs respond
   solver field of the nearest successful run; cycle fields are animated. Geometry is drawn on the true morphed mesh.
 * **QoIs and map**: prediction, ±2σ, change from the pinned design, nearest-run value and CV Q²; the 2-D map shades
   one predicted QoI over any two parameters (click a run to jump to it, drag to move the design point).
-* **Known limits**: a campaign is either steady or unsteady, so there is no regime switch (P(unsteady) is shown only
-  if the campaign has `lambda1_re`); sliders stay inside the design ranges; differences are node by node on morphed
-  meshes; Tab 1 rounds the values received through *Send to solver*.
+* **Regime pair**: choose under *pair with* a campaign of the other mode over the same parameter box, fixed values
+  and mesh level (only compatible stores are listed; the steady one needs "stability eigvals" >= 1 in Tab 3). A GP on
+  `lambda1_re` gives P(unsteady) and the critical Re, switches between the two surrogate sets (auto / forced), and
+  draws the onset line on the design map. The steady set trains on linearly stable points only, the unsteady set on
+  shedding runs with saturated lift (`|cl_growth - 1| <= 0.05`). A warning is shown within 15 % of the critical Re.
+  Matching quantities carry over across the switch
+  (`cd` / `cd_mean`, `|vel|` / `|vel_mean|`, ...).
+* **Known limits**: without a pair there is no switch; sliders stay inside the design ranges; differences are node by
+  node on morphed meshes; Tab 1 rounds the values received through *Send to solver*.
 
 More screenshots (including Phase 1 and dark-theme checks) live in [`docs/gui/`](gui/). To regenerate them:
 

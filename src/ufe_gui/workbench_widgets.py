@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+from contourpy import contour_generator
 from matplotlib import colormaps
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
@@ -116,13 +117,19 @@ class DesignMap(QWidget):
         super().__init__(parent)
         self.setMinimumSize(220, 220)
         self._grid = None
-        self._runs: list[tuple[int, float, float, bool]] = []
+        self._onset: list[np.ndarray] = []
+        self._runs: list[tuple[int, float, float, str]] = []
         self._current = self._pinned = None
         self._labels = ("x", "y")
         self._range = (0.0, 1.0)
 
-    def set_data(self, grid, runs, current, pinned, labels) -> None:
-        """``runs``: ``(row, x, y, ok)`` with ``x, y`` in [0, 1] of the slider ranges."""
+    def set_data(self, grid, runs, current, pinned, labels, onset=None) -> None:
+        """``runs``: ``(row, x, y, kind)``, kind ``used`` / ``excluded`` / ``failed``, ``x, y`` in [0, 1] of the
+        slider ranges.  ``onset``: ``lambda1_re`` on the same plane, whose zero line is drawn."""
+        self._onset = []
+        if onset is not None:
+            n = onset.shape[0] - 1
+            self._onset = [line / n for line in contour_generator(z=np.asarray(onset, float)).lines(0.0)]
         self._grid, self._runs, self._current, self._pinned, self._labels = grid, runs, current, pinned, labels
         if grid is not None:
             self._range = (float(np.min(grid)), float(np.max(grid)))
@@ -148,9 +155,13 @@ class DesignMap(QWidget):
             p.drawImage(r, img)
         p.setPen(QColor(c["grid"]))
         p.drawRect(r)
-        for _, x, y, ok in self._runs:
+        p.setPen(QPen(QColor("#ff9f1c"), 2.2, Qt.PenStyle.DashLine))
+        for line in self._onset:
+            p.drawPolyline([self._pos(x, y) for x, y in line])
+        fill = {"used": "#222222", "excluded": "#b0b0b0", "failed": c["bad"]}
+        for _, x, y, kind in self._runs:
             p.setPen(QPen(QColor("#ffffff"), 1.2))
-            p.setBrush(QColor("#222222") if ok else QColor(c["bad"]))
+            p.setBrush(QColor(fill[kind]))
             p.drawEllipse(self._pos(x, y), 3.5, 3.5)
         p.setBrush(Qt.BrushStyle.NoBrush)
         if self._pinned is not None:
@@ -173,9 +184,9 @@ class DesignMap(QWidget):
                 float(np.clip((r.bottom() - pos.y()) / r.height(), 0, 1)))
 
     def mousePressEvent(self, ev) -> None:  # noqa: N802 - Qt override
-        for row, x, y, ok in self._runs:
+        for row, x, y, kind in self._runs:
             d = self._pos(x, y) - ev.position()
-            if ok and d.x() ** 2 + d.y() ** 2 <= 36:
+            if kind == "used" and d.x() ** 2 + d.y() ** 2 <= 36:
                 self.run_picked.emit(row)
                 return
         self.point_moved.emit(*self._unit(ev.position()))

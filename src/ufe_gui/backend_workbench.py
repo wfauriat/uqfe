@@ -3,11 +3,15 @@
 Fitting is delegated to the Tab 4 functions (``fit_scalar_surrogate``, ``fit_field_surrogate``); this module only
 bundles every output of a dataset together and answers the questions the tab asks while a slider moves: prediction,
 nearest campaign run, deformed mesh, QoI over a parameter plane, and the numba rasteriser that draws the fields.
+
+A *regime pair* is a steady campaign run with linear stability and an unsteady campaign over the same parameter box:
+the sign of a GP on ``lambda1_re`` selects which of the two surrogate sets describes the flow at a design point.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import math
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -20,8 +24,13 @@ from ufe_gui import backend_analysis as ba
 from ufe_gui import backend_study as bs
 from ufe_gui.backend import ProcessJob
 
-__all__ = ["FieldViewSpec", "FitWorkbenchJob", "Workbench", "WorkbenchFits", "fit_workbench",
-           "list_stores", "rasterize", "study_context"]
+__all__ = ["COUNTERPARTS", "FieldViewSpec", "FitWorkbenchJob", "PairFits", "RegimeClassifier", "Workbench",
+           "WorkbenchFits", "compatible_partners", "counterpart", "fit_pair", "fit_workbench", "list_stores",
+           "rasterize", "regime_mask", "share_colour_limits", "study_context"]
+
+# steady name <-> unsteady (time-mean) name of the same physical quantity
+COUNTERPARTS = (("cd", "cd_mean"), ("cl", "cl_mean"), ("dp", "dp_mean"), ("|vel|", "|vel_mean|"),
+                ("p", "p_mean"), ("omega", "omega_mean"))
 
 
 def list_stores(root: str = "runs/gui_studies") -> list[str]:
@@ -43,6 +52,62 @@ def study_context(store_path: str | None, model_cfg: dict[str, Any] | None) -> t
     return model_cfg, {}
 
 
+def counterpart(name: str, available) -> str | None:
+    """``name`` if the other regime has it, else its steady / time-mean equivalent, else ``None``."""
+    if name in available:
+        return name
+    for a, c in COUNTERPARTS:
+        for x, y in ((a, c), (c, a)):
+            if name == x and y in available:
+                return y
+    return None
+
+
+def _study_extra(path: str) -> dict[str, Any] | None:
+    try:
+        return DatasetStore(Path(path)).extra().get("gui_study_config")
+    except Exception:  # noqa: BLE001 - not a readable store: simply not a candidate
+        return None
+
+
+def compatible_partners(store_path: str | None, root: str = "runs/gui_studies") -> list[str]:
+    """Stores that form a regime pair with ``store_path``: other mode, same parameter box, fixed values and mesh
+    level, and linear stability computed on the steady side."""
+    me = _study_extra(store_path) if store_path and Path(store_path).is_dir() else None
+    if not me or me.get("model", {}).get("kind") != "cylinder":
+        return []
+    out = []
+    for path in list_stores(root):
+        other = _study_extra(path)
+        if not other or Path(path).resolve() == Path(store_path).resolve():
+            continue
+        by_mode = {g.get("model", {}).get("mode"): g for g in (me, other)}
+        if set(by_mode) != {"steady", "unsteady"} or not by_mode["steady"]["model"].get("stability"):
+            continue
+        def box(g):
+            return {p["name"]: p["dist"] for p in g["space"]["params"]}
+        if (box(me) == box(other) and me.get("fixed") == other.get("fixed")
+                and me["model"].get("level") == other["model"].get("level")):
+            out.append(path)
+    return out
+
+
+def regime_mask(ds: Dataset, mode: str) -> np.ndarray:
+    """Rows of a paired campaign that describe the flow of that regime.
+
+    Steady: linearly stable points only (above onset the Newton solution is not what is observed).  Unsteady:
+    drop runs whose lift amplitude was still changing by more than 5 % (shedding not yet saturated).
+    """
+    mask = ds.valid().copy()
+    name, keep = (("lambda1_re", lambda v: v < 0.0) if mode == "steady"
+                  else ("cl_growth", lambda v: np.abs(v - 1.0) <= 0.05))
+    if name in ds.scalar_names:
+        v = np.asarray(ds.scalars[:, ds.scalar_names.index(name)], float)
+        with np.errstate(invalid="ignore"):
+            mask &= keep(v)
+    return mask
+
+
 @dataclass
 class WorkbenchFits:
     scalars: dict[str, ba.ScalarFitResult] = field(default_factory=dict)
@@ -50,10 +115,16 @@ class WorkbenchFits:
     skipped: list[str] = field(default_factory=list)
 
 
-def fit_workbench(ds: Dataset, model_cfg: dict[str, Any] | None, rank: int = 10, emit=None) -> WorkbenchFits:
+# scalars that decide or filter the regime in a pair: used there, not offered as quantities of interest
+_PAIR_DIAGNOSTICS = ("lambda1_re", "lambda1_im", "St_lin", "stable", "cl_growth")
+
+
+def fit_workbench(ds: Dataset, model_cfg: dict[str, Any] | None, rank: int = 10, emit=None,
+                  exclude: tuple[str, ...] = ()) -> WorkbenchFits:
     """One GP per scalar and one POD+GP per field; an output that cannot be fitted is listed in ``skipped``."""
     out = WorkbenchFits()
-    todo = [("scalar", n) for n in ds.scalar_names] + [("field", n) for n in ds.field_specs]
+    todo = ([("scalar", n) for n in ds.scalar_names if n not in exclude]
+            + [("field", n) for n in ds.field_specs])
     n_ok = int(ds.valid().sum())
     for k, (kind, name) in enumerate(todo):
         if emit:
@@ -70,14 +141,46 @@ def fit_workbench(ds: Dataset, model_cfg: dict[str, Any] | None, rank: int = 10,
     return out
 
 
-def _run_fit_workbench_job(payload: dict[str, Any], emit) -> WorkbenchFits:  # pragma: no cover - child process
+@dataclass
+class PairFits:
+    classifier: ba.ScalarFitResult
+    steady: WorkbenchFits
+    unsteady: WorkbenchFits
+
+
+def fit_pair(steady: Dataset, unsteady: Dataset, model_cfgs: dict[str, dict], rank: int = 10, emit=None) -> PairFits:
+    """Regime classifier on ``lambda1_re`` of the steady campaign plus one surrogate set per regime."""
+    classifier = ba.fit_scalar_surrogate(steady, {"outputs": ["lambda1_re"], "n_restarts": 3})
+    fits = {}
+    for mode, ds in (("steady", steady), ("unsteady", unsteady)):
+        mask = regime_mask(ds, mode)
+        if mask.sum() < 6:
+            raise ValueError(f"only {int(mask.sum())} usable {mode} runs (need at least 6)")
+        def tagged(msg, mode=mode):
+            emit({**msg, "name": f"{mode}: {msg['name']}"})
+        fits[mode] = fit_workbench(ds.subset(mask), model_cfgs[mode], rank, tagged if emit else None,
+                                   exclude=_PAIR_DIAGNOSTICS)
+    return PairFits(classifier, fits["steady"], fits["unsteady"])
+
+
+def _run_fit_workbench_job(payload: dict[str, Any], emit):  # pragma: no cover - child process
+    if "unsteady" in payload:
+        return fit_pair(payload["steady"], payload["unsteady"], payload["model_cfgs"], payload["rank"], emit)
     return fit_workbench(payload["dataset"], payload["model_cfg"], payload["rank"], emit)
 
 
 class FitWorkbenchJob(ProcessJob):
-    def __init__(self, ds: Dataset, model_cfg: dict[str, Any] | None, rank: int) -> None:
+    """Surrogates of one campaign, or of a regime pair (see :meth:`pair`)."""
+
+    def __init__(self, ds: Dataset | None, model_cfg: dict[str, Any] | None, rank: int,
+                 payload: dict[str, Any] | None = None) -> None:
         super().__init__("ufe_gui.backend_workbench._run_fit_workbench_job",
-                         {"dataset": ds, "model_cfg": model_cfg, "rank": int(rank)})
+                         payload or {"dataset": ds, "model_cfg": model_cfg, "rank": int(rank)})
+
+    @classmethod
+    def pair(cls, steady: Dataset, unsteady: Dataset, model_cfgs: dict[str, dict], rank: int) -> FitWorkbenchJob:
+        return cls(None, None, rank, {"steady": steady, "unsteady": unsteady, "model_cfgs": model_cfgs,
+                                      "rank": int(rank)})
 
 
 @dataclass(frozen=True)
@@ -101,10 +204,11 @@ class Workbench:
     """Surrogates of one dataset plus the geometry model needed to draw them."""
 
     def __init__(self, ds: Dataset, fits: WorkbenchFits, model_cfg: dict[str, Any] | None = None,
-                 fixed: dict[str, float] | None = None) -> None:
+                 fixed: dict[str, float] | None = None, mask: np.ndarray | None = None) -> None:
+        """``mask`` restricts the runs used as references (nearest run, colour scales) to the training rows."""
         self.ds, self.fits, self.space = ds, fits, ds.space
         self.model_cfg, self.fixed = model_cfg, dict(fixed or {})
-        self.rows = np.flatnonzero(ds.valid())
+        self.rows = np.flatnonzero(ds.valid() if mask is None else ds.valid() & mask)
         self.bounds = []
         for p in ds.space.params:
             lo, hi = float(p.dist.ppf(0.0)), float(p.dist.ppf(1.0))
@@ -200,6 +304,61 @@ class Workbench:
         U[:, [ix, iy]] = np.asarray(self.space.to_unit(th), float)[:, [ix, iy]]
         mu = self.fits.scalars[name].surrogate.predict(np.clip(U, 0.0, 1.0))
         return np.asarray(mu, float).reshape(n, n)
+
+
+class RegimeClassifier:
+    """Linear-stability GP: ``lambda1_re > 0`` means the flow sheds."""
+
+    def __init__(self, fit: ba.ScalarFitResult, bench: Workbench) -> None:
+        self.fit, self.bench = fit, bench
+        self.q2 = float(fit.cv_metrics["lambda1_re"]["q2"])
+
+    def predict(self, theta) -> tuple[float, float, float]:
+        """``(mean, std, P(unsteady))`` at a design point."""
+        mu, sd = self.fit.surrogate.predict(self.bench.unit(theta)[None], return_std=True)
+        mu, sd = float(np.ravel(mu)[0]), float(np.ravel(sd)[0])
+        return mu, sd, 0.5 * (1.0 + math.erf(mu / max(sd, 1e-12) / math.sqrt(2.0)))
+
+    def critical_re(self, theta) -> float | None:
+        """Re at onset for this design, varying ``Ubar`` over its range; ``None`` if there is no crossing."""
+        names = list(self.bench.space.names)
+        if "Ubar" not in names:
+            return None
+        j = names.index("Ubar")
+        x = np.linspace(*self.bench.bounds[j], 201)
+        th = np.repeat(np.asarray(theta, float)[None], len(x), axis=0)
+        th[:, j] = x
+        U = np.clip(np.asarray(self.bench.space.to_unit(th), float), 0.0, 1.0)
+        mu = np.ravel(self.fit.surrogate.predict(U))
+        k = np.flatnonzero((mu[:-1] <= 0.0) & (mu[1:] > 0.0))
+        if len(k) == 0:
+            return None
+        i = int(k[0])
+        th[i, j] = x[i] - mu[i] * (x[i + 1] - x[i]) / (mu[i + 1] - mu[i])
+        return self.bench.reynolds(th[i])
+
+    def plane(self, ix: int, iy: int, theta, n: int = 40) -> np.ndarray:
+        proxy = replace_fits(self.bench, {"lambda1_re": self.fit})
+        return proxy.qoi_plane("lambda1_re", ix, iy, theta, n)
+
+
+def replace_fits(bench: Workbench, scalars: dict) -> Workbench:
+    """Shallow view of ``bench`` with other scalar surrogates (same space and bounds)."""
+    other = object.__new__(Workbench)
+    other.__dict__.update(bench.__dict__)
+    other.fits = replace(bench.fits, scalars=scalars)
+    return other
+
+
+def share_colour_limits(a: Workbench, b: Workbench) -> None:
+    """Same colour scale for a quantity and its counterpart, so a regime flip does not rescale the picture."""
+    for name, view in list(a.views.items()):
+        other = counterpart(name, b.views)
+        if other is None:
+            continue
+        lo, hi = min(view.lo, b.views[other].lo), max(view.hi, b.views[other].hi)
+        a.views[name] = replace(view, lo=lo, hi=hi)
+        b.views[other] = replace(b.views[other], lo=lo, hi=hi)
 
 
 @njit(cache=True)

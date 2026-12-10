@@ -19,7 +19,7 @@ except ImportError as e:
 
 pytestmark = pytest.mark.filterwarnings("ignore:Enum value:DeprecationWarning")
 
-from uqkit.core import DatasetStore  # noqa: E402
+from uqkit.core import Dataset, DatasetStore, Param, ParamSpace, Result, Status, Uniform  # noqa: E402
 from uqkit.exec import SerialExecutor, Study  # noqa: E402
 from uqkit.testing import SyntheticFieldModel  # noqa: E402
 
@@ -98,3 +98,84 @@ def test_click_flow(store):
         assert wt.bench is None
     finally:
         win.close()
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Regime pair, on a toy problem whose onset is known: lambda1_re = (Re - 50) / 50 with Re = 0.1 Ubar / nu
+# ---------------------------------------------------------------------------------------------------------------------
+SPACE = ParamSpace((Param("Ubar", Uniform(0.2, 1.1)), Param("nu", Uniform(0.9e-3, 1.1e-3))))
+
+
+def _toy(mode: str, n: int = 40) -> Dataset:
+    theta = SPACE.from_unit(np.random.default_rng(1).random((n, SPACE.d)))
+    results = []
+    for ubar, nu in theta:
+        re = 0.1 * ubar / nu
+        if mode == "steady":
+            results.append(Result(scalars={"cd": 3.0 + ubar, "lambda1_re": (re - 50.0) / 50.0}))
+        elif re > 50.0:
+            results.append(Result(scalars={"cd_mean": 5.0 + ubar, "cl_growth": 1.0}))
+        else:
+            results.append(Result.failed(Status.OTHER, "no shedding"))
+    names = ["cd", "lambda1_re"] if mode == "steady" else ["cd_mean", "cl_growth"]
+    ds = Dataset(SPACE, names, field_specs={})
+    ds.append(theta, results)
+    return ds
+
+
+def test_counterparts():
+    assert bw.counterpart("cd", {"cd_mean"}) == "cd_mean"
+    assert bw.counterpart("|vel_mean|", {"|vel|"}) == "|vel|"
+    assert bw.counterpart("St", {"cd"}) is None
+
+
+def test_regime_pair_switches_at_the_known_onset():
+    app = QApplication.instance() or QApplication([])
+    steady, unsteady = _toy("steady"), _toy("unsteady")
+    cfgs = {m: {"kind": "cylinder", "mode": m} for m in ("steady", "unsteady")}
+    assert 0 < bw.regime_mask(steady, "steady").sum() < steady.n
+    pair = bw.fit_pair(steady, unsteady, cfgs)
+    win = MainWindow()
+    wt = win.workbench_tab
+    try:
+        wt.set_pair(pair, {"steady": steady, "unsteady": unsteady}, cfgs)
+        assert abs(wt.classifier.critical_re([0.5, 1.0e-3]) - 50.0) < 0.5
+
+        wt.set_point(np.array([0.3, 1.0e-3]))                      # Re = 30
+        assert wt.regime == "steady" and wt.qoi_table.item(0, 0).text() == "cd"
+        assert wt.nearest_row in wt.benches["steady"].rows
+        wt.pin()
+        assert "Close to onset" not in wt.regime_lbl.text()
+        wt.set_point(np.array([0.54, 1.0e-3]))                     # Re = 54, just above onset
+        assert "Close to onset" in wt.regime_lbl.text()
+        wt.set_point(np.array([0.9, 1.0e-3]))                      # Re = 90
+        assert wt.regime == "unsteady" and wt.qoi_table.item(0, 0).text() == "cd_mean"
+        assert wt.map_qoi.currentText() == "cd_mean"
+        delta = float(wt.qoi_table.item(0, 3).text())             # across regimes: cd_mean(0.9) - cd(0.3)
+        assert abs(delta - (5.9 - 3.3)) < 0.05
+
+        wt.regime_btns["steady"].setChecked(True)
+        assert wt.regime == "steady" and "extrapolating" in wt.regime_lbl.text()
+        wt.regime_btns["auto"].setChecked(True)
+        assert wt.regime == "unsteady"
+        app.processEvents()
+    finally:
+        win.close()
+
+
+def test_compatible_partners_requires_same_box_and_stability(tmp_path):
+    def make(name, mode, stability=0, hi=1.1):
+        space = ParamSpace((Param("Ubar", Uniform(0.2, hi)),))
+        study = Study(SyntheticFieldModel(n_nodes=20), bw.bs.build_design({"name": "Sobol"}), str(tmp_path / name),
+                      seed=0)
+        study.run(SerialExecutor(), n=2)
+        model = {"kind": "cylinder", "mode": mode, "level": "level0", "stability": stability}
+        DatasetStore(tmp_path / name).update_extra(
+            gui_study_config={"model": model, "space": space.to_config(), "fixed": {"L": 2.2}})
+        return str(tmp_path / name)
+
+    steady, unsteady = make("s", "steady", stability=1), make("u", "unsteady")
+    make("no_stability", "steady")
+    make("other_box", "unsteady", hi=1.5)
+    assert bw.compatible_partners(steady, str(tmp_path)) == [unsteady]
+    assert bw.compatible_partners(unsteady, str(tmp_path)) == [steady]

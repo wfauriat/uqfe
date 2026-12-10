@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QRadioButton,
     QScrollArea,
     QSpinBox,
     QSplitter,
@@ -34,6 +35,7 @@ __all__ = ["WorkbenchTab"]
 SHOW = ("prediction", "GP std", "prediction − pinned", "prediction − nearest run")
 _FRAME_MS = 60
 _CYCLE_MS = 2000
+_NEAR_ONSET = 0.15     # |Re - Re_c| / Re_c below which the surrogates are flagged
 
 
 class WorkbenchTab(QWidget):
@@ -45,6 +47,10 @@ class WorkbenchTab(QWidget):
         self.bench: bw.Workbench | None = None
         self.job: bw.FitWorkbenchJob | None = None
         self.pinned: np.ndarray | None = None
+        self.pinned_regime: str | None = None
+        self.benches: dict[str, bw.Workbench] = {}     # filled for a regime pair only
+        self.classifier: bw.RegimeClassifier | None = None
+        self.regime: str | None = None
         self.nearest_row: int | None = None
         self._frames: dict = {}
         self._phase = 0.0
@@ -57,6 +63,11 @@ class WorkbenchTab(QWidget):
         self.refresh_btn.setMaximumWidth(32)
         self.ds_lbl = QLabel()
         self.ds_lbl.setWordWrap(True)
+        self.pair_combo = QComboBox()
+        self.pair_combo.setMinimumContentsLength(18)
+        self.pair_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.pair_combo.setToolTip("Campaign of the other regime over the same parameter box. The steady one needs "
+                                   "'stability eigvals' >= 1 in tab 3.")
         self.rank_spin = QSpinBox()
         self.rank_spin.setRange(1, 64)
         self.rank_spin.setValue(10)
@@ -72,6 +83,10 @@ class WorkbenchTab(QWidget):
         row.addWidget(self.open_btn)
         src.addLayout(row)
         src.addWidget(self.ds_lbl)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("pair with"))
+        row.addWidget(self.pair_combo, 1)
+        src.addLayout(row)
         row = QHBoxLayout()
         row.addWidget(QLabel("field POD rank"))
         row.addWidget(self.rank_spin)
@@ -101,6 +116,19 @@ class WorkbenchTab(QWidget):
             pt.addLayout(row)
         pt.addWidget(self.info_lbl)
 
+        self.regime_btns = {k: QRadioButton(k) for k in ("auto", "steady", "unsteady")}
+        self.regime_btns["auto"].setChecked(True)
+        self.regime_lbl = QLabel()
+        self.regime_lbl.setWordWrap(True)
+        self.regime_box = QGroupBox("Regime")
+        gl = QVBoxLayout(self.regime_box)
+        row = QHBoxLayout()
+        for btn in self.regime_btns.values():
+            row.addWidget(btn)
+        gl.addLayout(row)
+        gl.addWidget(self.regime_lbl)
+        self.regime_box.setVisible(False)
+
         self.qoi_table = ResultTable(["QoI", "prediction", "± 2σ", "Δ pinned", "nearest run", "CV Q²"])
         self.qoi_table.setMinimumHeight(170)
         g_qoi = QGroupBox("Quantities of interest")
@@ -110,6 +138,8 @@ class WorkbenchTab(QWidget):
         self.map_y = QComboBox()
         self.map_qoi = QComboBox()
         self.map = DesignMap()
+        self.map.setToolTip("black: training run · grey: left out of this regime · red: failed run (in an unsteady "
+                            "campaign, no shedding) · orange dashes: onset of shedding · red cross: current design")
         g_map = QGroupBox("Design map (click a run, drag to move)")
         ml = QVBoxLayout(g_map)
         row = QHBoxLayout()
@@ -121,7 +151,7 @@ class WorkbenchTab(QWidget):
 
         left = QWidget()
         ll = QVBoxLayout(left)
-        for g in (g_src, g_pt):
+        for g in (g_src, g_pt, self.regime_box):
             ll.addWidget(g)
         ll.addStretch(1)
         scroll = QScrollArea()
@@ -184,6 +214,9 @@ class WorkbenchTab(QWidget):
 
         self.refresh_btn.clicked.connect(self.refresh_stores)
         self.open_btn.clicked.connect(self._open_store)
+        for btn in self.regime_btns.values():
+            btn.toggled.connect(lambda on: on and self.update_point())
+        self.pair_combo.currentIndexChanged.connect(lambda _: self._on_pair_changed())
         self.strip.start_btn.clicked.connect(self.build)
         self.strip.stop_btn.clicked.connect(self.stop)
         self.sliders.values_changed.connect(lambda _: self.update_point())
@@ -216,18 +249,8 @@ class WorkbenchTab(QWidget):
         self.state.request_store(self.store_combo.currentData())
 
     def _on_dataset_changed(self, ds) -> None:
-        self.stop()
-        self.bench = None
-        self.pinned = None
-        self.nearest_row = None
-        self._set_enabled(False)
-        self.qoi_table.setRowCount(0)
-        self.map.set_data(None, [], None, None, ("-", "-"))
-        self.canvas.clear("build the surrogates to see predicted fields")
-        self.run_canvas.clear("")
-        self.re_lbl.clear()
-        self.info_lbl.clear()
-        self.field_lbl.clear()
+        self._reset()
+        self._fill_pairs()
         ok = ds is not None and int(ds.valid().sum()) >= 4
         self.strip.start_btn.setEnabled(ok)
         if ds is None:
@@ -245,6 +268,38 @@ class WorkbenchTab(QWidget):
                             + ("" if ok else " (at least 4 successful runs are needed)"))
         self.strip.set_status("not built", "warn", "")
 
+    def _reset(self) -> None:
+        """Drop the surrogates and blank every view."""
+        self.stop()
+        self.bench = self.classifier = self.regime = None
+        self.benches = {}
+        self.pinned = self.pinned_regime = self.nearest_row = None
+        self._frames = {}
+        self._anim.stop()
+        self._set_enabled(False)
+        self.regime_box.setVisible(False)
+        self.qoi_table.setRowCount(0)
+        self.map.set_data(None, [], None, None, ("-", "-"))
+        self.canvas.clear("build the surrogates to see predicted fields")
+        self.run_canvas.clear("")
+        self.re_lbl.clear()
+        self.info_lbl.clear()
+        self.field_lbl.clear()
+
+    def _fill_pairs(self) -> None:
+        self.pair_combo.blockSignals(True)
+        self.pair_combo.clear()
+        partners = bw.compatible_partners(self.state.store_path) if self.state.dataset is not None else []
+        for path in partners:
+            self.pair_combo.addItem(os.path.basename(path), path)
+        self.pair_combo.addItem("(none: single regime)" if partners else "(no compatible store)", None)
+        self.pair_combo.blockSignals(False)
+
+    def _on_pair_changed(self) -> None:
+        if self.bench is not None or self.running:
+            self._reset()
+            self.strip.set_status("not built", "warn", "pairing changed")
+
     def _set_enabled(self, on: bool) -> None:
         for w in (self.sliders, self.centre_btn, self.snap_btn, self.pin_btn, self.send_btn, self.map,
                   self.field_combo, self.show_combo, self.run_chk, self.play_btn):
@@ -261,8 +316,22 @@ class WorkbenchTab(QWidget):
         if ds is None or self.running or int(ds.valid().sum()) < 4:
             return False
         self._context = bw.study_context(self.state.store_path, self.state.model_config)
-        self.job = bw.FitWorkbenchJob(ds, self._context[0], self.rank_spin.value())
+        partner = self.pair_combo.currentData()
         self._job_ds = ds
+        self._job_pair = None
+        if partner:
+            try:
+                other, _ = bw.bs.load_store(partner)
+            except Exception as e:  # noqa: BLE001 - shown to the user
+                self.strip.set_status("FAILED", "bad", str(e))
+                return False
+            data, cfgs = {}, {}
+            for d, cfg in ((ds, self._context[0]), (other, bw.study_context(partner, None)[0])):
+                data[cfg["mode"]], cfgs[cfg["mode"]] = d, cfg
+            self._job_pair = (data, cfgs, self._context[1])
+            self.job = bw.FitWorkbenchJob.pair(data["steady"], data["unsteady"], cfgs, self.rank_spin.value())
+        else:
+            self.job = bw.FitWorkbenchJob(ds, self._context[0], self.rank_spin.value())
         self.job.start()
         self.strip.set_running(True)
         self.strip.set_status("FITTING", "warn", "")
@@ -295,44 +364,101 @@ class WorkbenchTab(QWidget):
             self.log.emit(f"workbench fit {job.state}:\n{job.error}")
             return
         try:
-            self.set_fits(self._job_ds, job.result, *self._context)
+            if self._job_pair:
+                self.set_pair(job.result, *self._job_pair)
+            else:
+                self.set_fits(self._job_ds, job.result, *self._context)
         except Exception as e:  # noqa: BLE001 - shown to the user
             self.strip.set_status("FAILED", "bad", str(e))
             self.log.emit(f"workbench: {e}")
 
     def set_fits(self, ds, fits: bw.WorkbenchFits, model_cfg=None, fixed=None) -> None:
-        self.bench = b = bw.Workbench(ds, fits, model_cfg, fixed)
-        self.pinned = None
-        for s in fits.skipped:
+        bench = bw.Workbench(ds, fits, model_cfg, fixed)
+        self.benches, self.classifier, self.regime = {}, None, None
+        self.regime_box.setVisible(False)
+        self._ready(bench, f"{len(fits.scalars)} scalars, {len(fits.fields)} fields", fits.skipped)
+
+    def set_pair(self, pair: bw.PairFits, data: dict, cfgs: dict, fixed=None) -> None:
+        self.benches = {mode: bw.Workbench(data[mode], getattr(pair, mode), cfgs[mode], fixed,
+                                           mask=bw.regime_mask(data[mode], mode))
+                        for mode in ("steady", "unsteady")}
+        bw.share_colour_limits(self.benches["steady"], self.benches["unsteady"])
+        self.classifier = bw.RegimeClassifier(pair.classifier, self.benches["steady"])
+        self.regime = "steady"
+        self.regime_btns["auto"].setChecked(True)
+        self.regime_box.setVisible(True)
+        counts = " + ".join(str(len(b.rows)) for b in self.benches.values())
+        self._ready(self.benches["steady"], f"pair, {counts} runs",
+                    pair.steady.skipped + pair.unsteady.skipped)
+
+    def _ready(self, bench: bw.Workbench, summary: str, skipped: list[str]) -> None:
+        self.bench = b = bench
+        self.pinned = self.pinned_regime = None
+        for s in skipped:
             self.log.emit(f"workbench: skipped {s}")
         self.strip.set_fraction(1.0)
-        self.strip.set_status("READY", "ok", f"{len(fits.scalars)} scalars, {len(fits.fields)} fields"
-                              + (f", {len(fits.skipped)} skipped (see log)" if fits.skipped else ""))
-        widgets = (self.field_combo, self.map_x, self.map_y, self.map_qoi)
-        for w in widgets:
+        self.strip.set_status("READY", "ok", summary + (f", {len(skipped)} skipped (see log)" if skipped else ""))
+        for w in (self.map_x, self.map_y):
             w.blockSignals(True)
             w.clear()
-        self.field_combo.addItems(list(b.views))
-        preferred = next((k for k in ("|vel|", "|vel_mean|") if k in b.views), None)
-        if preferred:
-            self.field_combo.setCurrentText(preferred)
-        self.map_x.addItems(list(b.space.names))
-        self.map_y.addItems(list(b.space.names))
+            w.addItems(list(b.space.names))
         self.map_y.setCurrentIndex(min(1, len(b.space.names) - 1))
-        self.map_qoi.addItems(list(fits.scalars))
-        for w in widgets:
+        for w in (self.map_x, self.map_y):
             w.blockSignals(False)
+        self.field_combo.clear()
+        self.map_qoi.clear()
         self.sliders.set_params([(p.name, lo, hi, 0.5 * (lo + hi), p.unit)
                                  for p, (lo, hi) in zip(b.space.params, b.bounds, strict=True)])
         self._set_enabled(True)
-        has_fields = bool(b.views)
+        self._activate(b)
+        self.update_point()
+
+    def _activate(self, bench: bw.Workbench) -> None:
+        """Make ``bench`` the displayed surrogate set, keeping the chosen field and QoI where they correspond."""
+        self.bench = bench
+        for combo, names, preferred in ((self.field_combo, list(bench.views), ("|vel|", "|vel_mean|")),
+                                        (self.map_qoi, list(bench.fits.scalars), ())):
+            current = combo.currentText()
+            keep = (bw.counterpart(current, names) if current else None) or next(
+                (k for k in preferred if k in names), None)
+            combo.blockSignals(True)
+            combo.clear()
+            combo.addItems(names)
+            if keep:
+                combo.setCurrentText(keep)
+            combo.blockSignals(False)
+        has_fields = bool(bench.views)
         for w in (self.field_combo, self.show_combo, self.run_chk, self.play_btn):
             w.setEnabled(has_fields)
-        self.send_btn.setEnabled(b.run_config(self.theta()) is not None if has_fields else False)
+        self.send_btn.setEnabled(has_fields and bench.run_config(self.theta()) is not None)
         if not has_fields:
+            self._frames = {}
             self.canvas.clear("this campaign stores no fields: QoIs and design map only")
             self.run_canvas.clear("")
-        self.update_point()
+
+    def _update_regime(self) -> None:
+        """Classify the design point and switch surrogate set (pair mode only)."""
+        mu, sd, prob = self.classifier.predict(self.theta())
+        predicted = "unsteady" if prob >= 0.5 else "steady"
+        forced = next((k for k in ("steady", "unsteady") if self.regime_btns[k].isChecked()), None)
+        regime = forced or predicted
+        if regime != self.regime or self.bench is not self.benches[regime]:
+            self.regime = regime
+            self._activate(self.benches[regime])
+        c = plot_colors()
+        rec = self.classifier.critical_re(self.theta())
+        lines = [f"<b>{regime.upper()}</b>{' (forced)' if forced else ''} · P(unsteady) = {prob:.2f}",
+                 "no onset in the Ubar range" if rec is None else
+                 f"critical Re at this design ≈ {rec:.1f} (Re − Re_c = {self.bench.reynolds(self.theta()) - rec:+.1f})",
+                 f"λ₁ = {mu:.2f} ± {2 * sd:.2f} (2σ), classifier CV Q² {self.classifier.q2:.3f}"]
+        near = rec is not None and abs(self.bench.reynolds(self.theta()) - rec) < _NEAR_ONSET * rec
+        if 0.05 < prob < 0.95 or near:
+            lines.append(f"<span style='color:{c['warn']}'>Close to onset: shedding is weak and slow to saturate, "
+                         "so amplitudes in particular are least reliable here.</span>")
+        if forced and forced != predicted:
+            lines.append(f"<span style='color:{c['bad']}'>The classifier predicts {predicted} flow: the {forced} "
+                         "model is extrapolating outside its regime.</span>")
+        self.regime_lbl.setText("<br>".join(lines))
 
     # -- design point -------------------------------------------------------------------------------------------
     def theta(self) -> np.ndarray:
@@ -355,6 +481,7 @@ class WorkbenchTab(QWidget):
         if self.bench is None:
             return
         self.pinned = self.theta().copy()
+        self.pinned_regime = self.regime
         self.back_btn.setEnabled(True)
         self.update_point()
 
@@ -372,21 +499,27 @@ class WorkbenchTab(QWidget):
             th[j] = lo + f * (hi - lo)
         self.set_point(th)
 
+    def _baseline(self) -> bw.Workbench:
+        """Surrogate set describing the pinned design (that of the regime it was pinned in)."""
+        return self.benches.get(self.pinned_regime, self.bench)
+
     def update_point(self) -> None:
-        b = self.bench
-        if b is None:
+        if self.bench is None:
             return
+        if self.classifier is not None:
+            self._update_regime()
+        b = self.bench
         near = b.nearest(self.theta())
         self.nearest_row = None if near is None else near[0]
         info = []
         re = b.reynolds(self.theta())
         self.re_lbl.setText("" if re is None else f"Re = {re:.1f}")
-        if b.model_cfg and b.model_cfg.get("mode"):
+        if self.classifier is None and b.model_cfg and b.model_cfg.get("mode"):
             info.append(f"{b.model_cfg['mode']} campaign")
         if near is not None:
             info.append(f"nearest run: row {near[0]} (distance {near[1]:.3f} in the unit cube)")
         pred = b.predict_scalars(self.theta())
-        if "lambda1_re" in pred:
+        if self.classifier is None and "lambda1_re" in pred:
             mu, sd = pred["lambda1_re"]
             prob = 0.5 * (1.0 + math.erf(mu / max(sd, 1e-12) / math.sqrt(2.0)))
             info.append(f"P(unsteady) = {prob:.2f}")
@@ -397,13 +530,14 @@ class WorkbenchTab(QWidget):
 
     def _update_table(self, pred: dict) -> None:
         b, c = self.bench, plot_colors()
-        base = None if self.pinned is None else b.predict_scalars(self.pinned)
+        base = {} if self.pinned is None else self._baseline().predict_scalars(self.pinned)
         self.qoi_table.setRowCount(len(pred))
         for i, (name, (mu, sd)) in enumerate(pred.items()):
             met = b.fits.scalars[name].cv_metrics[name]
             run = (None if self.nearest_row is None
                    else float(b.ds.scalars[self.nearest_row, b.ds.scalar_names.index(name)]))
-            cells = (name, f"{mu:.4g}", f"{2 * sd:.2g}", "" if base is None else f"{mu - base[name][0]:+.3g}",
+            ref = bw.counterpart(name, base)
+            cells = (name, f"{mu:.4g}", f"{2 * sd:.2g}", "" if ref is None else f"{mu - base[ref][0]:+.3g}",
                      "" if run is None else f"{run:.4g}", f"{met['q2']:.3f}")
             for j, text in enumerate(cells):
                 item = QTableWidgetItem(text)
@@ -422,11 +556,14 @@ class WorkbenchTab(QWidget):
                          for j in (ix, iy))
 
         grid = b.qoi_plane(name, ix, iy, self.theta()) if name and ix != iy else None
-        ok = set(b.rows.tolist())
-        runs = [(i, *plane(b.ds.theta[i]), i in ok) for i in range(b.ds.n)]
+        used, valid = set(b.rows.tolist()), b.ds.valid()
+        runs = [(i, *plane(b.ds.theta[i]), "used" if i in used else "excluded" if valid[i] else "failed")
+                for i in range(b.ds.n)]
+        onset = (self.classifier.plane(ix, iy, self.theta())
+                 if self.classifier is not None and ix != iy else None)
         self.map.set_data(grid, runs, plane(self.theta()),
                           None if self.pinned is None else plane(self.pinned),
-                          (self.map_x.currentText(), self.map_y.currentText()))
+                          (self.map_x.currentText(), self.map_y.currentText()), onset)
 
     # -- fields -------------------------------------------------------------------------------------------------
     def _update_fields(self) -> None:
@@ -444,11 +581,17 @@ class WorkbenchTab(QWidget):
         elif mode in (SHOW[2], SHOW[3]):
             other = None
             if mode == SHOW[2] and self.pinned is not None:
-                other = b.predict_field(view, self.pinned)[0]
+                base = self._baseline()
+                name = bw.counterpart(view.label, base.views)
+                if name is not None:
+                    other = base.predict_field(base.views[name], self.pinned)[0]
+                    if view.animated and not base.views[name].animated:
+                        other = None
             elif mode == SHOW[3] and row is not None:
                 other = b.run_field(view, row)
             if other is None:
-                note = "pin a baseline first: showing the prediction"
+                note = ("pin a baseline first: showing the prediction" if self.pinned is None else
+                        "the pinned design is in the other regime and has no such quantity: showing the prediction")
             else:
                 data = mean - other
                 a = float(np.percentile(np.abs(data), 99.5)) or 1.0
