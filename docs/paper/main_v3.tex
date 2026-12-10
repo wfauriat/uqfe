@@ -1,0 +1,502 @@
+% Build:  pdflatex main_v3 && bibtex main_v3 && pdflatex main_v3 && pdflatex main_v3  (from docs/paper/)
+\documentclass[journal]{IEEEtran}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\usepackage{graphicx}
+\usepackage[table]{xcolor}
+\usepackage{siunitx}
+\sisetup{group-separator={,},group-minimum-digits=4}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usepackage[hidelinks]{hyperref}
+\usepackage[capitalise,nameinlink]{cleveref}
+\usepackage{cite}
+\usepackage{url}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+
+\graphicspath{{../figures/}}
+\newcommand{\eg}{e.g.,\ }
+\newcommand{\ie}{i.e.,\ }
+\newcommand{\Rey}{\mathrm{Re}}
+
+\begin{document}
+
+\title{Building verified FEM--UQ software with a swarm of AI agents: a case study}
+
+\author{William~Fauriat,~\IEEEmembership{CEA, DAM, DIF, F-91297, Arpajon, France}%
+\thanks{Preprint. Corresponding author: William Fauriat (e-mail: william.fauriat@cea.fr).}%
+\thanks{Data and code: branch \texttt{autom-build} of the repository \href{https://github.com/wfauriat/uqfe}{github.com/wfauriat/uqfe}, including telemetry logs, build log and supervision transcript.}}
+
+\markboth{Preprint --- exploratory case study}{Building verified FEM--UQ software with a swarm of AI agents: a case study}
+
+\maketitle
+
+\begin{abstract}
+Agents based on large language models (LLMs) can now read, write, execute and test code in a closed loop, and multi-agent orchestration lets several such agents work in parallel under a coordinating agent. Whether this can produce \emph{scientific} software, whose correctness hinges on numerical accuracy and whose failure modes are subtle, remains largely anecdotal. We report an instrumented single-run case study in which one coordinating agent and fifteen ephemeral worker agents, supervised by one senior practitioner, built, from a 170-line specification, a two-dimensional $P_2/P_1$ finite-element incompressible Navier--Stokes solver, a solver-independent uncertainty-quantification (UQ) library, two end-to-end UQ studies and, on a further request made during the build, a six-tab desktop workbench: about \num{20000} lines of code, tests and documentation in 2\,h\,32\,min of wall-clock time. The solver reproduced 7 of 8 reference quantities of the Sch\"afer--Turek DFG cylinder benchmarks, and all method-of-manufactured-solutions convergence orders. We describe the features of the specification and orchestration protocol that appear to have enabled the build to reach its intended goal (executable acceptance oracles, architectural rules encoded as tests, interface-first decomposition with disjoint file ownership, and gated waves of work) and we audit some defects that passed every gate. Finally, our rough estimates suggest that the apparent time compression, about 100-fold on wall-clock time, falls to roughly 2- to 40-fold once specification writing, supervision and expert code review are charged to the agentic path. We also discuss the possible cost of automation in lost tacit expertise. We argue that the decisive human contribution moves upstream, into oracle-rich specification, and downstream, into verification, and that both are harder to automate than coding itself.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Agentic software engineering, large language models, multi-agent systems, scientific computing, verification and validation, finite elements, uncertainty quantification, test oracles, human-in-the-loop.
+\end{IEEEkeywords}
+
+% ===========================================================================
+\section{Introduction}
+\IEEEPARstart{C}{ode} generation by large language models has moved from single-turn completion~\cite{chen2021codex} to \emph{agents} that interleave reasoning with tool use~\cite{yao2023react}, reflect on execution feedback~\cite{shinn2023reflexion}, and resolve real repository issues end to end~\cite{jimenez2024swebench,yang2024sweagent}. Multi-agent frameworks organise several such agents into software-process roles~\cite{hong2024metagpt,qian2024chatdev,wu2023autogen}. Evidence on productivity is mixed: a controlled task with an AI pair programmer was completed 55.8\% faster~\cite{peng2023copilot}, whereas experienced open-source developers working on their own mature repositories were measured 19\% \emph{slower} with early-2025 tools~\cite{becker2025metr}.
+
+Scientific software is a demanding test case for this technology. Its correctness is defined numerically, often without an exact expected output (the \emph{oracle problem}~\cite{barr2015oracle,kanewala2014}). Errors can be silent: a wrong boundary-condition lifting or an inconsistent force evaluation yields plausible but wrong numbers. Its verification relies on specialised practices, such as the method of manufactured solutions (MMS) and benchmark comparison~\cite{roache1998,salari2000,oberkampf2010}. And it typically requires several kinds of expertise at once.
+
+This paper reports a single, instrumented build in which an orchestrated swarm of LLM agents constructed such a system from a short (170-line) but carefully curated specification, under the supervision of one senior practitioner. We treat the build as a \emph{proof of concept} and a basis for open reflection, not as an empirical characterisation: it is a single run, its effort figures are rough estimates, and its code has not been independently reviewed. Its contribution is to show that such a build is feasible, to describe the setting in which it worked, and to discuss what it may cost. We address four research questions:
+\begin{itemize}
+\item[\textbf{RQ1}] Can a gated multi-agent workflow produce verified scientific software of non-trivial breadth, and to what quality?
+\item[\textbf{RQ2}] Which features of the specification and the orchestration protocol appear to have enabled the build to reach its intended goal?
+\item[\textbf{RQ3}] What effort compression does the workflow deliver, and how sensitive is that figure to what is counted (agent time, specification time, verification time)?
+\item[\textbf{RQ4}] What residual risks remain, in particular defects that escape the gates and the erosion of human expertise?
+\end{itemize}
+
+Our contributions are: (i)~a fully logged case study (telemetry, version history, supervision transcript) with the artefact itself; (ii)~a description of a \emph{specification-gated} orchestration protocol and of the specification it relied on; (iii)~a post-hoc audit of the defects that the gates missed; and (iv)~an explicit effort-accounting discussion that shows how strongly the time compression -- or expected productivity gain -- depends on the accounting boundary.
+
+% ===========================================================================
+\section{Background and Related Work}
+
+\paragraph*{LLM agents for software engineering}
+ReAct-style agents alternate reasoning steps with actions such as file edits and command execution, observing results before the next step~\cite{yao2023react}; self-reflection on failures improves subsequent attempts~\cite{shinn2023reflexion}. Benchmarks such as SWE-bench measure issue resolution in real repositories~\cite{jimenez2024swebench}, and agent--computer interfaces substantially affect success rates~\cite{yang2024sweagent}. Multi-agent systems assign roles (product manager, architect, engineer, tester) and exchange structured artefacts~\cite{hong2024metagpt,qian2024chatdev}, or let agents converse under programmable patterns~\cite{wu2023autogen}. These works mostly target general-purpose software, where unit tests or issue reproductions provide the oracle.
+
+\paragraph*{LLM agents for scientific computing}
+Recent multi-agent systems drive existing solvers from natural-language prompts, for instance OpenFOAM~\cite{chen2024metaopenfoam,yue2025foamagent}, and fine-tuned agentic models generate finite-element scripts on top of FEniCS~\cite{deotale2026allfem}. Writing research code from scientific descriptions has proved much harder, as an early benchmark showed~\cite{tian2024scicode}. Checking such code is also delicate: on PDE tasks, a coding agent was observed to pass some tests by returning the exact solution without solving the equation~\cite{linghu2026shortcuts}. In contrast with the solver-driving systems, the present build asked the agents to write the solver and the UQ methods themselves, with established frameworks banned.
+
+\paragraph*{Verification of scientific software}
+Code verification establishes that a discretisation converges at its theoretical order, typically by MMS~\cite{roache1998,salari2000}. Validation compares against physical or reference data~\cite{oberkampf2010}. Systematic reviews identify the absence of oracles, approximation error and the need for domain expertise as the main obstacles to testing scientific software~\cite{kanewala2014}; general best practices emphasise automated testing and incremental, reviewed development~\cite{wilson2014best}. Mutation testing assesses whether a test suite would detect injected faults~\cite{jia2011mutation}.
+
+\paragraph*{Human factors of automation}
+Bainbridge's ``ironies of automation'' observe that automating a task leaves humans with monitoring and exception handling, for which the skills gained by doing the task are no longer practised~\cite{bainbridge1983}; misuse of automation includes over-reliance and complacency~\cite{parasuraman1997}. These observations bear directly on agentic coding, where the developer becomes a supervisor.
+
+The particularity of the present study is that it examines, on a single build: (a)~a multi-agent construction of a verified numerical solver and UQ stack, (b)~its per-wave telemetry, and (c)~an explicit accounting of the human effort around the automated core.
+
+% ===========================================================================
+\section{Study Design}
+
+\subsection{Target system and specification}
+The specification (170 lines, version~1.1, written by the supervisor before the study) asked for two purpose-built Python packages: \texttt{ufe}, a 2D incompressible Navier--Stokes finite-element solver with its own mesh generator, and \texttt{uqkit}, a UQ library that must not depend on the solver. They were to be connected only by a thin adapter and exercised in two end-to-end UQ studies on the DFG ``flow around a cylinder'' benchmarks~\cite{schafer1996}: the steady case 2D-1 ($\Rey=20$) and the periodic vortex-shedding case 2D-2 ($\Rey=100$). Graphical user interfaces were explicitly out of its scope: the desktop workbench reported below was requested by the supervisor in chat while the build was under way, and added as a final wave. The specification deliberately left \emph{algorithms} to the builder (``architecture, algorithms and work organisation are left to the builder'') but fixed \emph{constraints} and \emph{acceptance criteria}. \Cref{tab:oracles} maps its main clauses to the executable checks that implemented them.
+
+An important provenance detail qualifies this brief: the specification was \emph{distilled from a prior, exploratory, step-by-step human--LLM collaborative build} of the same problem, which took approximately \SI{20}{h} of interactive wall-clock time by the same supervisor (a senior UQ practitioner with practical agentic-workflow and software-engineering experience). The automated swarm studied here ran from scratch on a clean branch with no access to any code or outputs from that earlier build, but it inherited the distilled problem framing, acceptance oracles and hazard list. The brief's header describes it as an ex-ante brief, written without results of a previous build. This holds in that it carries over no code or numerical results from that build, but its content does not stem from prior expertise alone.
+
+Three features make the specification unusual. First, it is \emph{oracle-rich}: nearly every capability is paired with an independent reference, either analytical solutions (MMS, Kovasznay~\cite{kovasznay1948}, Taylor--Green), published intervals~\cite{schafer1996}, or statistical identities (Ishigami Sobol indices~\cite{ishigami1990}, a conjugate linear-Gaussian posterior). Second, it \emph{names hazards} in advance: phase decorrelation of instantaneous periodic snapshots, the Hopf bifurcation between regimes, mesh-topology changes under geometric perturbation, CFL instability, and the \emph{inverse crime} of calibrating against data generated by the same discretisation~\cite{kaipio2007}. Third, it imposes \emph{ownership}: established FEM, meshing and UQ frameworks were banned, so that the build would measure what agents can construct rather than assemble.
+
+\begin{table}[t]
+\centering
+\caption{Specification clauses and the executable oracles that enforced them}
+\label{tab:oracles}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}L{0.36\columnwidth}L{0.6\columnwidth}@{}}
+\toprule
+\textbf{Clause} & \textbf{Executable oracle (gate)} \\
+\midrule
+Package isolation; no external FEM/UQ frameworks & AST inspection test over \texttt{src/}, run on every suite execution (Wave~0) \\
+Spatial accuracy of $P_2/P_1$~\cite{taylorhood1973} & MMS orders on Poisson and Stokes; curved-boundary restoration on an annulus \\
+Steady/unsteady Navier--Stokes & Kovasznay ($\Rey=20$) orders; Taylor--Green temporal order $\geq 1.85$ \\
+Physical fidelity & DFG 2D-1/2D-2 reference intervals~\cite{schafer1996} (slow tests) \\
+Sensitivity analysis & Ishigami $S_1,S_T$ inside 95\% bootstrap CIs~\cite{ishigami1990,saltelli2010} \\
+Bayesian calibration & Exact conjugate posterior (Laplace, MCMC), $\hat R$ and ESS bounds \\
+No inverse crime & Calibration on a coarser mesh against \texttt{fine}-mesh ``truths''~\cite{kaipio2007} \\
+Robustness (``failures are data'') & Explicit statuses for mesh errors, divergence, timeouts; injected failure cases \\
+Engineering hygiene & Fast suite $<2$\,min; linter clean; configuration hashing \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Orchestration protocol}
+\Cref{fig:protocol} summarises the protocol. A \emph{coordinator} agent (identifier \texttt{gemini-4-neon-medium} as reported by the platform) read the specification, prepared the environment, defined shared interface contracts, decomposed the work into \emph{waves} of disjoint packages and launched \emph{worker} agents (\texttt{gemini-4-hydrogen-medium}, medium reasoning effort, unchanged throughout), two or three in parallel per wave. Each worker received a focused brief and exclusive ownership of a set of files. It implemented code and tests, checked its own acceptance criteria, reported timings to a shared message board, and was terminated after the wave gate. At each gate the coordinator ran the integrated suite, the linter and selected slow verifications, appended telemetry, committed, and reported to the supervisor, who approved (or not) the next wave. Any change of model tier or effort required human approval. \Cref{alg:gate} states the procedure.
+
+\begin{algorithm}[t]
+\caption{Specification-gated wave execution}\label{alg:gate}
+\footnotesize
+\begin{algorithmic}[1]
+\Require specification $S$ (constraints, oracles $\mathcal{O}$, hazards $\mathcal{H}$); supervisor $h$
+\State encode architectural rules of $S$ as tests $\mathcal{T}_0$; commit baseline
+\State partition work into waves $W_1,\dots,W_K$ of packages with disjoint file sets
+\For{$k=1,\dots,K$}
+  \State fix shared interface contracts $C_k$ (data layouts, state objects)
+  \State \textbf{wait} for approval from $h$ \Comment{human gate}
+  \ForAll{package $p\in W_k$ \textbf{in parallel}}
+    \State spawn worker with brief $(p, C_k, \mathcal{O}_p, \mathcal{H}_p)$
+    \Repeat \ edit files of $p$; run tests $\mathcal{T}_p$ and oracles $\mathcal{O}_p$
+    \Until{$\mathcal{O}_p$ satisfied \textbf{or} budget exhausted}
+    \State report wall/CPU time, tool calls, results; terminate worker
+  \EndFor
+  \State run $\mathcal{T}_0\cup\dots\cup\mathcal{T}_k$, linter, slow benchmarks; log telemetry
+  \State commit; report evidence and resource use to $h$
+\EndFor
+\end{algorithmic}
+\end{algorithm}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  font=\footnotesize,
+  box/.style={draw,rounded corners=2pt,align=center,inner sep=3pt,minimum height=0.7cm},
+  arr/.style={-{Stealth[length=4pt]},semithick},
+]
+\node[box,fill=red!6,draw=red!60!black,text width=1.9cm] (h) {Human supervisor\\(senior UQ)};
+\node[box,fill=blue!6,draw=blue!60!black,text width=3.8cm,right=1.3cm of h] (c) {Coordinator agent\\ \scriptsize decompose $\cdot$ contracts $\cdot$ integrate $\cdot$ telemetry $\cdot$ commit};
+\node[box,fill=gray!5,draw=gray!70,text width=1.9cm,below=0.45cm of h] (s) {Specification\\ \scriptsize 170 lines, oracles, hazards};
+\foreach \i/\n in {0/mesh,1/fem,2/uq-core} {
+  \node[box,fill=green!5,draw=green!50!black,text width=1.25cm,minimum height=0.55cm] (w\i) at ($(c.south)+(-1.65+1.65*\i,-1.25)$) {\scriptsize worker\\ \scriptsize\texttt{\n}};
+  \draw[arr,gray] (c.south) -- (w\i.north);
+}
+\node[draw,dashed,rounded corners,fit=(w0)(w1)(w2),inner sep=4pt,label={[font=\scriptsize,gray,fill=gray!3,inner sep=1.5pt]below:wave $k$: disjoint file ownership, 2--3 workers}] (wave) {};
+\node[box,fill=yellow!8,draw=orange!70!black,text width=3.8cm,below=1.0cm of wave] (g) {Gate $G_k$: full test suite, linter, slow benchmarks, commit, report};
+\draw[arr] (h) -- node[above,font=\scriptsize,yshift=1pt]{go/no-go} (c);
+\draw[arr] (s) -- (c);
+\draw[arr] (g.west) -| node[pos=0.25,below,font=\scriptsize]{metrics, results} (h.south west);
+\begin{scope}[on background layer]
+\node[draw=gray!60,fill=gray!3,rounded corners,fit=(c)(wave)(g),inner sep=5pt,label={[font=\scriptsize,gray]above:remote VM (2 vCPU)}] {};
+\draw[arr] (wave.south) -- (g.north);
+\end{scope}
+\end{tikzpicture}
+\caption{Specification-gated orchestration. Workers are ephemeral and own disjoint files; interfaces are fixed by the coordinator before a wave starts; the human approves each wave on the basis of executable evidence.}
+\label{fig:protocol}
+\end{figure}
+
+\subsection{Infrastructure and instrumentation}
+All work ran in an isolated cloud virtual machine (Ubuntu 24.04, 2 vCPUs, 7.8\,GiB RAM, Python 3.12 managed by \texttt{uv}), using the Google Antigravity platform and its web interface. During the build, the supervisor interacted with the agents only through the coordinator's chat in that interface. Late in the build, the desktop workbench (GUI) was also driven ``by hand'' on the supervisor's machine, from a clone of the Git repository, without reading the code, only its outputs and by-products. Three data sources were retained: (i)~a JSON-lines telemetry log (28 events at the end of the build) with UTC timestamps, wall-clock and CPU seconds per agent and phase; (ii)~the Git history (seven commits across the waves, with Waves~4--5 combined and a Wave~6 polish commit); and (iii)~an HTML rendering of the supervision transcript, in which the dialogue was transcribed by the coordinator agent. LLM token counters were \emph{not} observable from inside the VM; token figures below are explicitly estimates.
+
+% ===========================================================================
+\section{Results}
+
+\subsection{Execution (RQ1)}
+The build spanned 10:33:30--13:09:34~UTC (2\,h\,36\,min from initial brief, 2\,h\,32\,min from environment initialisation, including a light human review at every gate, often limited to inspecting field contour plots in the light of domain expertise). Fifteen workers ran in six waves (\cref{tab:waves}, \cref{fig:waves}). The fourteen workers whose task was primarily code writing finished in 144--485\,s of session time each with no model escalation; however, protocol adherence was not frictionless: four of the fifteen workers (\texttt{uqkit-sa-cal}, \texttt{ufe-unsteady}, \texttt{study-steady}, \texttt{study-unsteady}) silently parked in a waiting state without posting to the board and required coordinator nudges or direct VM inspection to unblock, and \texttt{study-unsteady} refactored and restarted an earlier monolithic run into resumable stages. Worker session wall-clock time totalled \SI{7318}{s} (\SI{121.9}{min}), plus \SI{1102}{s} of coordinator active time. Logged CPU time totalled \SI{6142}{s} (\SI{102.5}{min}), of which \SI{79.4}{\percent} was consumed by the unsteady UQ campaign of Wave~4. During those long simulations the responsible agent was idle and consumed no tokens, so the critical path in that wave was the physics, not the LLM.
+
+\begin{table}[t]
+\centering
+\caption{Waves, scope and gate outcomes (worker session wall-clock and total VM CPU incl.\ gate verification, in minutes)}
+\label{tab:waves}
+\footnotesize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}lL{0.42\columnwidth}crrL{0.24\columnwidth}@{}}
+\toprule
+& \textbf{Scope} & \textbf{W} & \textbf{Wall} & \textbf{CPU} & \textbf{Gate evidence} \\
+\midrule
+W0 & Env., skeletons, isolation test, telemetry & 0 & -- & 0.0 & suite green \\
+W1 & O-grid mesher; isoparametric $P_2/P_1$; UQ core & 3 & 9.0 & 0.1 & 22 tests; MMS orders \\
+W2 & Steady/unsteady NS; Sobol, MCMC & 3 & 16.5 & 13.5 & 36 tests; DFG 4/4, 3/4 \\
+W3 & Parametric geometry; adapter; steady UQ study & 2 & 11.8 & 3.4 & 46 tests; coverage 94.4\% \\
+W4 & Unsteady UQ study; design and V\&V docs & 2 & 70.0 & 83.0 & phase-indep.\ $Q^2\geq0.98$ \\
+W5 & Robust optimisation; derivatives; stability & 2 & 6.8 & 1.7 & 58 tests in 81\,s \\
+W6 & Qt workbench, packaging & 3 & 7.8 & 0.8 & 6 GUI tests \\
+\midrule
+& Total & 15 & 121.9 & 102.5 & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=\columnwidth, height=5cm,
+  ybar=0pt, bar width=9pt,
+  symbolic x coords={W0,W1,W2,W3,W4,W5,W6},
+  xtick=data, ymin=0, ymax=98,
+  ylabel={minutes}, ylabel style={font=\footnotesize},
+  tick label style={font=\footnotesize},
+  area legend, legend style={font=\footnotesize,at={(0.02,0.97)},anchor=north west,draw=none,fill=none},
+  legend cell align=left,
+  nodes near coords, nodes near coords style={font=\scriptsize},
+  every node near coord/.append style={/pgf/number format/fixed,/pgf/number format/precision=0},
+  enlarge x limits=0.08,
+  ymajorgrids, grid style={gray!25},
+]
+\addplot[fill=blue!55,draw=blue!70!black] coordinates {(W0,0) (W1,9.0) (W2,16.5) (W3,11.8) (W4,70.0) (W5,6.8) (W6,7.8)};
+\addplot[fill=orange!70,draw=orange!80!black] coordinates {(W0,0) (W1,0.1) (W2,13.5) (W3,3.4) (W4,83.0) (W5,1.7) (W6,0.8)};
+\legend{agent wall-clock (workers), VM CPU}
+\end{axis}
+\end{tikzpicture}
+\caption{Per-wave agent wall-clock versus VM CPU time. Wave~4 is compute-bound (unsteady Navier--Stokes campaign); all coding-dominated waves complete in under 17 minutes of agent time.}
+\label{fig:waves}
+\end{figure}
+
+\subsection{Delivered artefact}
+At the end of the build (commit \texttt{eafa404}) the repository contained \num{4989} lines in the solver package, \num{4181} in the UQ library, 236 in the adapter, \num{5316} in the GUI, \num{2620} in tests, \num{1946} in scripts, plus documentation and 11 study figures. All numerics are built on \texttt{numpy} and \texttt{scipy}. The solver comprises a topology-preserving O-grid/multi-block mesher with exact curved-boundary projection, isoparametric Taylor--Hood elements~\cite{taylorhood1973}, a Picard-then-Newton steady solver, a pre-factored BDF2/Adams--Bashforth-2 unsteady solver, consistent weak-residual force evaluation, exact implicit parametric derivatives, and a shift-invert eigenvalue analysis for the Hopf onset. The UQ library provides designs of experiments, mass-matrix-weighted POD, anisotropic Gaussian processes~\cite{rasmussen2006}, polynomial chaos~\cite{xiu2002}, Sobol and Morris sensitivity~\cite{sobol2001,saltelli2010}, Laplace, adaptive-Metropolis and affine-invariant ensemble MCMC~\cite{goodman2010} with surrogate variance in the likelihood~\cite{kennedy2001}, and risk-averse optimisation (CVaR, sample-average approximation, Bayesian optimisation).
+
+The desktop workbench (\cref{fig:gui}) is written with PySide6 (Qt~6), with embedded Matplotlib canvases, and is installed as an optional dependency so that the solver and UQ packages remain free of any GUI code. Its six tabs follow the study workflow: case set-up, flow visualisation, design of experiments and datasets, surrogates and sensitivity analysis, calibration, and optimisation. The tabs communicate through a shared state object using Qt signals, long computations run in a background thread pool to keep the interface responsive, and individual runs can be saved and reloaded.
+
+\subsection{Numerical verification}
+\Cref{tab:verif} reports the main verification results. All MMS orders match theory. On the \texttt{fine} mesh (7,168 triangles), all four 2D-1 quantities and three of four 2D-2 quantities fall inside the published intervals. The specification required every 2D-1 and 2D-2 quantity to lie inside its reference interval on the finest delivered level: this acceptance criterion was \emph{not met}. The peak lift coefficient of 2D-2 is \SI{1.9}{\percent} below its interval, a shortfall that was reported at Gate~G2 and accepted. It is consistent with insufficient near-wake resolution, but this explanation was not tested: a finer level (\texttt{verify}) was implemented later in the build and was not run on this case. The eigenvalue analysis places the onset of shedding at $\Rey_c = 51.17$ on the \texttt{campaign} mesh, bracketed by direct simulations at $\Rey=45$ and $55$ (the unconfined-cylinder value is $\approx 46$~\cite{jackson1987}; confinement and the asymmetric placement modify it). \Cref{fig:wake} shows an instantaneous 2D-2 field obtained with the delivered solver.
+
+\begin{table}[t]
+\centering
+\caption{Verification evidence (\texttt{fine} mesh for DFG; reference intervals from~\cite{schafer1996})}
+\label{tab:verif}
+\footnotesize
+\setlength{\tabcolsep}{2pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}llll@{}}
+\toprule
+\textbf{Check} & \textbf{Quantity} & \textbf{Obtained} & \textbf{Reference} \\
+\midrule
+MMS Poisson $P_2$ & $L^2$ / $H^1$ order & 2.999 / 1.997 & 3 / 2 \\
+MMS Stokes $P_2/P_1$ & $u$: $L^2$/$H^1$; $p$: $L^2$ & 2.997/1.997; 2.011 & 3/2; 2 \\
+Curved annulus & $L^2$ (straight $\to$ curved) & 2.02 $\to$ 3.02 & 3 \\
+Kovasznay & $u$ $L^2$; $p$ $L^2$ & 3.05; 2.05 & 3; 2 \\
+Taylor--Green & temporal order & $\geq 1.85$ & 2 \\
+\midrule
+\multirow{4}{*}{DFG 2D-1} & $C_D$ & 5.5800 & [5.57, 5.59] \\
+& $C_L$ & 0.01061 & [0.0104, 0.0110] \\
+& $L_a$ & 0.08457 & [0.0842, 0.0852] \\
+& $\Delta p$ & 0.11734 & [0.1172, 0.1176] \\
+\midrule
+\multirow{4}{*}{DFG 2D-2} & $C_{D,\max}$ & 3.2213 & [3.22, 3.24] \\
+& $C_{L,\max}$ & \textbf{0.9708} & [0.99, 1.01] \\
+& St & 0.3004 & [0.295, 0.305] \\
+& $\Delta p$ & 2.4791 & [2.46, 2.50] \\
+\midrule
+Ishigami & $S_1$, $S_T$ & inside 95\% CI & analytic \\
+Conjugate posterior & mean, cov.\ (Laplace) & error $<10^{-4}$ & exact \\
+Implicit derivatives & vs.\ finite differences & error $<10^{-5}$ & -- \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{wake_re100_snapshot.png}
+\caption{Instantaneous DFG 2D-2 fields at $t=8$\,s ($\Rey=100$, \texttt{fine} mesh) computed with the delivered solver: velocity magnitude, vorticity (post-processing added after the build, \cref{sec:audit}) and pressure.}
+\label{fig:wake}
+\end{figure}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.86\textwidth]{workbench_vorticity_gui.png}
+\caption{The delivered desktop workbench (Wave~6), flow-visualiser tab, after an unsteady $\Rey=100$ run on the \texttt{campaign} mesh (8\,s of flow computed in 28\,s): vorticity snapshot with playback controls and synchronised drag, lift and pressure-drop histories. The vorticity field and its playback were added in the post-build session (\cref{sec:audit}).}
+\label{fig:gui}
+\end{figure*}
+
+\subsection{UQ studies}
+The steady study (four uncertain inputs: peak inflow velocity, viscosity, vertical obstacle position and radius; 80 Sobol-sequence runs) obtained cross-validated $Q^2\geq 0.990$ for all scalar quantities and for full velocity and pressure fields. Sensitivity results are physically interpretable: drag variance is dominated by inflow velocity ($S_1=0.67$) and viscosity ($0.31$), whereas lift is dominated by the vertical position of the obstacle ($S_T=0.86$). Calibration on the \texttt{campaign} mesh against 12 \texttt{fine}-mesh synthetic truths, \ie without inverse crime, achieved \SI{94.4}{\percent} empirical coverage of the nominal 95\% intervals.
+
+The unsteady study (three inputs, 28 periodic runs, $\Rey\in[66.7,129.4]$) reproduced the phase hazard anticipated by the specification (\cref{fig:phase}). Surrogates of phase-independent fields (time mean, fluctuation energy, first-harmonic amplitude, phase-aligned snapshot) reached $Q^2=0.980$--$0.999$, whereas the raw instantaneous snapshot reached $Q^2=0.923$ with a 5.4 times larger RMSE. Among scalar outputs, drag and pressure-drop statistics were well learnt ($Q^2=0.95$--$1.00$), whereas peak and RMS lift ($Q^2=0.29$ and $0.07$) remained poorly resolved on the \texttt{campaign} mesh; $C_{L,\max}$ was therefore excluded from calibration due to its \SI{-30}{\percent} coarse-mesh bias, illustrating the value of the specification's error-budget and honesty rules. Calibration coverage was 75\% and 83\%, on only four \texttt{fine}-mesh truths, which is too few to be conclusive.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{unsteady_phase_column.png}
+\caption{Phase hazard in the unsteady study. (a)--(c)~Phase-independent fields for the first sample of the design. (d)~Cross-validated accuracy of the POD--GP field surrogates: phase-independent and phase-aligned representations reach $Q^2\geq0.98$, the raw instantaneous snapshot (red bar) only $0.923$. Redrawn for this paper from the study's outputs.}
+\label{fig:phase}
+\end{figure}
+
+\subsection{Human interventions}
+The supervisor sent 18 messages during the build window: the initial brief; six gate approvals; one resource decision (keep model tier and effort; quota acceptable, restated at the next gate); six liveness or diagnosis requests; three planning or scope decisions; and one quality request (GUI legibility, run persistence). Two liveness interventions were directly consequential alongside coordinator nudges for four workers that parked without posting to the board. In Wave~2 the supervisor's request to inspect the VM directly unblocked \texttt{ufe-unsteady} without extra LLM turns. In Wave~4 an inspection requested by the supervisor found two orphaned worker processes from an earlier restarted run consuming about 83\% of the CPU, which were then killed. The supervisor also reordered work, launching the Wave~5 packages concurrently with the compute-bound tail of Wave~4 after asking the coordinator to check for conflicts, and \emph{added} the GUI wave while dropping the multi-fidelity extension. None of these decisions required writing code; all required judgement about the process (\cref{tab:sup}).
+
+\begin{table}[t]
+\centering
+\caption{Supervisor messages during the build window, by category}
+\label{tab:sup}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcL{0.58\columnwidth}@{}}
+\toprule
+\textbf{Category} & \textbf{n} & \textbf{Examples / effect} \\
+\midrule
+Brief & 1 & specification, model tier, telemetry and quota reporting \\
+Gate approval & 6 & environment set-up and Waves 1, 2, 3, 4, 6 \\
+Resource & 1 & keep tier and effort after a usage report \\
+Liveness / diagnosis & 6 & direct VM check unblocked silent worker (W2; 4 workers nudged total); orphan processes killed, +83\% CPU (W4) \\
+Planning / scope & 3 & W5 run concurrently with W4; GUI added, multi-fidelity dropped \\
+Quality & 1 & GUI dark-mode legibility, single-run persistence \\
+\midrule
+Total & 18 & over 2\,h\,36\,min; no code written by the human \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Post-hoc defect audit (RQ4)}\label{sec:audit}
+After the build (preserved as built at commit \texttt{eafa404}, followed by the coordinator's post-build documentation commits \texttt{377ffd8}--\texttt{0a2788b}), a second, interactive single-agent session, supervised by the same practitioner, used and extended the artefact (commits \texttt{98908c3}--\texttt{4f0b4a3}). \Cref{tab:audit} lists the four defects that escaped the gates alongside the one known accuracy deficit accepted at Gate~G2.
+
+\begin{table}[t]
+\centering
+\caption{Defects and unresolved limitations surfaced after the build}
+\label{tab:audit}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}L{0.43\columnwidth}L{0.18\columnwidth}L{0.31\columnwidth}@{}}
+\toprule
+\textbf{Defect} & \textbf{Class} & \textbf{Why the gates missed it} \\
+\midrule
+Automatic time step ($0.5\,h_{\min}/U_{\max}$) diverged at $\Rey=100$ on every mesh: the GUI's \emph{default} unsteady path failed & latent numerical & tests and studies always passed an explicit $\Delta t$ \\
+GUI guide advertised vorticity and streamline plots; neither existed & doc.\ drift & no oracle for prose claims \\
+Ensemble-MCMC convergence test ($\hat R<1.05$) fails in a fresh environment & environment sensitivity & single environment, fixed versions \\
+Ampersands rendered as mnemonics in 15 GUI labels & presentation & headless tests do not inspect rendering \\
+$C_{L,\max}$ \SI{1.9}{\percent} below interval & accuracy & \emph{reported} at gate, accepted \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The pattern is instructive. Three of the four escaped defects surfaced through the workbench, which the specification had placed out of scope and which therefore had no acceptance oracle of its own. More generally, defects concentrate where \emph{no independent oracle existed} (defaults, documentation, rendering). The time-step defect is typical: the numerical core was verified, but the convenience path a user actually takes was not. Recalibrating it required measuring stability limits across mesh levels and Reynolds numbers: runs survived for $\Delta t\,U_{\max}/h_{\min}\le 0.175$--$0.28$ and diverged from $0.21$ at $\Rey=129$, giving the new rule $\Delta t=0.25\,h_{\min}/(1.5\,U_{\max})$. The diagnosis was quick for the agent once a human had observed the failure; the observation itself came from use.
+
+The audit also exposed a weakness of the gates themselves, though not a defect of the artefact: GUI tests were skipped silently when the optional Qt dependency was absent, so that a gate could be \emph{vacuously satisfied}.
+
+% ===========================================================================
+\section{Effort Accounting and the Compression Question (RQ3)}
+
+\subsection{Token consumption}
+The coordinator estimated, from observable quantities (about 400 tool calls, \SI{760}{KB} of text written, typical context sizes), $\approx$0.7\,M output tokens (range 0.5--0.9\,M), $\approx$8.5\,M gross input tokens (6--12\,M) and $\approx$1.3\,M uncached input tokens. The written artefact alone gives a floor of $\approx$0.19\,M output tokens. These figures are estimates, not platform-billed counts.
+
+\subsection{Human-equivalent effort}
+Asked for an estimate of the equivalent human effort, the coordinator proposed 250--400\,h for a rare generalist fluent in all three domains, 450--900\,h for a senior specialist in one of them, 350--600 person-hours for a three-specialist team, and 800--1500\,h for an early-stage PhD student. The supervisor judged these ranges consistent with experience. As a point of comparison, the supervisor had previously hand-built, without LLM automation, a much simpler analogue: a ballistics ODE solver with a basic numerical scheme, a UQ package with roughly a third of the features of \texttt{uqkit}, and a PyQt5 GUI roughly three times less complete and polished. This took about three weeks of full-time work, \ie 120--150\,h. A naive threefold scaling gives 360--450\,h, even though it ignores the gap in difficulty between an ODE integrator and a finite-element Navier--Stokes solver. This is a single recollection, not a controlled measurement, but it suggests that the order of magnitude of the ranges above is plausible. We stress that the ranges were nevertheless \emph{produced by the system under study}; we use them only as an illustrative numerator.
+
+\subsection{Accounting boundaries}
+A compression factor is the ratio of the human effort $H$ needed without agents to the human effort spent with them. The denominator depends on what is counted, so we consider three nested boundaries:
+\begin{align}
+A_0 &= H / T_{\text{wall}} && \text{(build only)}, \nonumber\\
+A_1 &= H / (T_{\text{sup}} + T_{\text{rev}}) && \text{(adds code review)}, \nonumber\\
+A_2 &= H / (T_{\text{sup}} + T_{\text{rev}} + T_{\text{spec}}) && \text{(adds specification)}. \nonumber
+\end{align}
+The terms are as follows.
+\begin{itemize}
+\item $T_{\text{wall}}=2.54$\,h is the elapsed build time.
+\item $T_{\text{sup}}$, the supervision time, is taken equal to $T_{\text{wall}}$, as if the supervisor had been engaged throughout.
+\item $T_{\text{rev}}$ is a hypothetical expert review (none was performed) of the \num{17342} lines of source and tests. At an assumed 250--500 lines/h, this is 35--69\,h. For scientific code that will be relied upon, some such review is unavoidable~\cite{wilson2014best}.
+\item $T_{\text{spec}}$ is the time needed to write an oracle-rich specification. We assume 8--40\,h, a range around the $\approx$\SI{20}{h} of exploratory work from which the brief was distilled.
+\end{itemize}
+$A_1$ treats the specification as given to both the human and the agents, whereas $A_2$ charges it to the agentic path alone.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=0.76\columnwidth, height=5.4cm, scale only axis=false,
+  xmode=log, xmin=1.5, xmax=800,
+  xtick={2,5,10,20,50,100,200,500},
+  xticklabels={2,5,10,20,50,100,200,500},
+  ymin=0.5, ymax=4.5,
+  ytick={1,2,3,4},
+  yticklabels={PhD student,3-person team,Specialist,Generalist},
+  y tick label style={font=\footnotesize,align=right},
+  x tick label style={font=\footnotesize},
+  xlabel={compression factor $H/$(agentic-path human effort)},
+  xlabel style={font=\footnotesize,at={(axis description cs:0.35,-0.14)},anchor=north},
+  xmajorgrids, grid style={gray!25},
+  legend style={font=\footnotesize,at={(0.35,-0.28)},anchor=north,draw=none,legend columns=1},
+  legend cell align=left,
+  every axis plot/.append style={line width=3.2pt},
+]
+% A0 wall-clock
+\addplot[color=gray!70] coordinates {(98,4.22) (157,4.22)};
+\addplot[color=blue!60] coordinates {(3.5,4.0) (10.7,4.0)};
+\addplot[color=red!70!black] coordinates {(2.2,3.78) (8.8,3.78)};
+\legend{$A_0$: wall-clock only, $A_1$: + supervision + review, $A_2$: + specification}
+\addplot[color=gray!70,forget plot] coordinates {(177,3.22) (354,3.22)};
+\addplot[color=blue!60,forget plot] coordinates {(6.3,3.0) (24.2,3.0)};
+\addplot[color=red!70!black,forget plot] coordinates {(4.0,2.78) (19.9,2.78)};
+\addplot[color=gray!70,forget plot] coordinates {(138,2.22) (236,2.22)};
+\addplot[color=blue!60,forget plot] coordinates {(4.9,2.0) (16.1,2.0)};
+\addplot[color=red!70!black,forget plot] coordinates {(3.1,1.78) (13.3,1.78)};
+\addplot[color=gray!70,forget plot] coordinates {(315,1.22) (591,1.22)};
+\addplot[color=blue!60,forget plot] coordinates {(11.1,1.0) (40.3,1.0)};
+\addplot[color=red!70!black,forget plot] coordinates {(7.1,0.78) (33.2,0.78)};
+\end{axis}
+\end{tikzpicture}
+\caption{Compression ranges under three accounting boundaries (log scale). The headline factor of about 100--600 shrinks by about an order of magnitude when review and specification effort are counted.}
+\label{fig:compression}
+\end{figure}
+
+\Cref{fig:compression} shows the result; each range combines the extreme values of $H$ and of the assumed times. Across the four profiles, the factor is 98--591 when only the build is counted ($A_0$). It falls to 3.5--40 once review is charged ($A_1$), and to 2.2--33 when the specification is charged as well ($A_2$). For a senior specialist in one of the three domains, the profile closest to the supervisor's, $A_2$ gives 4--20. Review is thus what moves the result most: it exceeds the build time by more than a factor of ten. These factors are indicative, and can be expected to vary with the problem and with the supervisor's expertise.
+
+Three remarks qualify these numbers.
+\begin{enumerate}
+\item A human-built code would also merit review, so $A_1$ and $A_2$ are biased against the agentic path.
+\item Conversely, the values of $H$ were estimated by the system being evaluated.
+\item Elapsed time has a floor that faster agents cannot remove: the build logged \SI{1.7}{CPU\,h} of computation, mostly flow simulations, on two cores. As in Amdahl's law, the compute-bound part limits the overall speed-up.
+\end{enumerate}
+
+% ===========================================================================
+\section{Discussion}
+
+\subsection{What appears to have helped (RQ2)}
+A single run with nothing varied cannot establish what caused the outcome. We nevertheless see four features that plausibly helped, in addition to the prior exploratory build from which the specification was distilled.
+
+\emph{Oracle-rich specification.} Every major capability came with an external reference that the agents could run but not adjust: MMS orders, published intervals, analytic Sobol indices, conjugate posteriors. This turned a generation problem into a search guided by verifiable feedback, which is the regime in which tool-using agents are strongest~\cite{yao2023react,shinn2023reflexion}.
+
+\emph{Architecture as tests.} Writing isolation and the ban on external frameworks as an AST test in Wave~0 made architectural compliance a property of every later suite run, independent of any worker's diligence.
+
+\emph{Interface-first decomposition with disjoint ownership.} Contracts such as the $P_2/P_1$ node-ordering convention (Wave~1) or the shared GUI state object (Wave~6) were fixed before workers started. Combined with exclusive file ownership, this produced zero merge conflicts and immediate integration. This is the classical remedy for the communication overhead that limits team scaling~\cite{brooks1975}, applied to agents.
+
+\emph{Named hazards and staged gates.} Naming the phase, bifurcation, topology and inverse-crime traps steered the agents away from known traps, and gates let a human check numbers, resources and scope before costs compounded.
+
+All four belong to the \emph{specification and the process}, supplied by the human expert around the automated core. The model tier was never raised.
+
+\subsection{The verification gap}
+Gates verify what the specification makes checkable. The audit (\cref{tab:audit}) shows that the remaining defects lie in the complement: defaults, prose, rendering and environment. Two mechanisms deserve attention. First, \emph{self-authored tests}: workers wrote the tests that gated their own code. External oracles mitigate this for the numerical core but not elsewhere; mutation testing~\cite{jia2011mutation} or independently authored test suites would make gates less self-referential. Second, \emph{vacuous success}: a skipped test is green. Gates should treat skips, warnings and missing optional dependencies as failures unless explicitly waived. More generally, the oracle problem~\cite{barr2015oracle} becomes the bottleneck of agentic scientific software: cheap generation shifts the scarce resource to trustworthy checking.
+
+\subsection{Loss of experience}
+We did not measure the following effect; we raise it for reflection. The supervisor received a verified artefact but did not acquire the experience of building it: debugging isoparametric Jacobians, tuning MCMC proposals, or discovering the phase hazard empirically. This is Bainbridge's irony in a new setting~\cite{bainbridge1983}. The skills needed to write the next oracle-rich specification, and to recognise a plausible but wrong result, are largely those that writing code by hand develops, and that delegation may leave unpractised. A PhD student who delegates the build may save months but would forgo much of the training that the build would have provided; the risk of complacent reliance~\cite{parasuraman1997} grows with the quality of the output. We see three mitigations: deliberate ``manual'' phases in training; agentic builds used as material for study (reading, modifying, breaking the generated code) rather than as black boxes; and keeping humans responsible for oracles and hazard lists, which forces engagement with the physics.
+
+\subsection{Scope of the result}
+The target was a \emph{well-posed}, literature-grounded problem with abundant reference solutions, specified by a senior practitioner, at a size (about 20k lines) that fits in one session. These conditions are favourable. Research code whose purpose is to discover what the right answer is, ill-posed problems, long-lived production code and large legacy repositories~\cite{becker2025metr} are all outside the evidence presented here.
+
+% ===========================================================================
+\section{Practical Recommendations}
+\Cref{tab:reco} condenses the lessons into a checklist for teams that want to use agentic workflows for scientific code. Its first half concerns the specification, its second half the gates; these are practices suggested by one build, not validated rules. Models and prompts were not varied, so the checklist says nothing about them.
+
+\begin{table}[t]
+\centering
+\caption{Checklist for specification-gated agentic builds}
+\label{tab:reco}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}L{0.06\columnwidth}L{0.88\columnwidth}@{}}
+\toprule
+& \textbf{Specification} \\
+\midrule
+S1 & Pair each capability with an external oracle (manufactured solution, benchmark interval, analytic statistic). \\
+S2 & Name known hazards and the representation that avoids them (\eg phase-independent outputs). \\
+S3 & State architectural rules so that they can be tested (import isolation, banned dependencies). \\
+S4 & Specify user-facing defaults and convenience paths, not only the numerical core. \\
+S5 & Separate inputs fixed by physics (normative) from free design choices. \\
+\midrule
+& \textbf{Gates and process} \\
+\midrule
+G1 & Fix shared interfaces before each wave; give workers disjoint file ownership. \\
+G2 & Treat skipped tests, missing optional dependencies and warnings as failures unless waived. \\
+G3 & Measure test strength (mutation score), not only pass/fail; prefer independently authored tests. \\
+G4 & Inspect the machine, not only agent reports: liveness and resource contention are silent. \\
+G5 & Run slow verifications at gates, in a fresh environment, and log CPU and wall time. \\
+G6 & Budget expert review of the produced code, and record its cost. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Threats to Validity}
+\emph{Construct validity.} ``Compression'' is an order-of-magnitude indication, not a measurement: the human effort $H$ was estimated by the system under study, the review rate is assumed, and token counts are not billed figures. ``Verified'' refers to the checks of \cref{tab:oracles,tab:verif}, run through tests largely written by the agents themselves. Lines of code are an imperfect proxy for value.
+
+\emph{Internal validity.} The supervisor wrote the specification, supervised the build and authored this analysis, which creates a risk of confirmation bias. Furthermore, the specification itself was distilled from a prior $\approx$\SI{20}{h} exploratory human--LLM build of the same problem; although the swarm had no access to that earlier code, this ``second-system'' provenance gave it an unusually sharp hazard list and acceptance contract that a first-attempt build would not enjoy. The post-hoc audit was performed with another LLM agent, which may share blind spots with the builders.
+
+\emph{External validity.} One run, one problem, one supervisor, one orchestration platform and one model family. LLM behaviour is non-deterministic: a rerun would produce different code and possibly different outcomes, and we cannot estimate that variance from $n=1$.
+
+\emph{Reliability.} Telemetry, commits and the rendered supervision transcript are public in the repository, so the analysis can be traced, although the build itself cannot be reproduced.
+
+% ===========================================================================
+\section{Conclusion and Outlook}
+A specification-gated swarm of LLM agents, supervised by one expert, built in one afternoon a verified FEM solver, a UQ library, two UQ studies and, on a later request, a desktop workbench, work that we roughly estimate at months for a human specialist. In this setting, the build was enabled by external oracles, architecture written as tests, interface-first decomposition and human gates, with a model tier that was never raised. The headline compression depends strongly, however, on the accounting boundary: counting specification and review brings it from about 100-fold down to single or low double digits, which would still be substantial. The work that remains human, writing oracles and naming hazards before the build and checking what the oracles do not cover after it, is the work that requires the most expertise, and it is expertise that automation may stop training.
+
+Future studies should (i)~replicate builds to estimate variance; (ii)~compare with a human or human+assistant control on the same specification; (iii)~have generated code reviewed blind by domain experts, recording review effort; (iv)~add mutation scores and skip-as-failure rules to gates; and (v)~measure specification effort explicitly, since it is the dominant human input.
+
+\section*{Data Availability}
+The source code, specification (\path{docs/SPEC_HIGH_LEVEL.md}), telemetry (\path{docs/telemetry.jsonl}), build log, telemetry digest, supervision transcript and figure-generation scripts are available on branch \texttt{autom-build} of \href{https://github.com/wfauriat/uqfe}{github.com/wfauriat/uqfe}.
+
+\section*{Use of AI Tools}
+The artefact studied here was built by LLM agents, as described. This manuscript was drafted with the assistance of an LLM (Claude, Anthropic) from the repository's logs and documents, under the author's direction; the author is responsible for its content. The same assistant performed the post-hoc audit and partial fixes of \cref{sec:audit}.
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}
