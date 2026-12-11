@@ -1,0 +1,124 @@
+# SPEC: regime pair (steady + unsteady) as one object in the GUI
+
+Version 0.1 (2026-12-11), draft for review. Decisions taken: **adaptive** unsteady design driven by the steady
+campaign, and a **member list** (not a fixed pair of two).
+
+## 0. Problem
+
+Tab 7 can switch between a steady and an unsteady surrogate set, but the two campaigns are two unrelated stores
+matched by a heuristic (`backend_workbench.compatible_partners`). Observed in the code (2026-12-11):
+
+1. Default boxes cannot pair: `Ubar` is 0.1-0.3 (steady) vs 0.75-1.25 (unsteady) in `ufe.uq.DEFAULT_BOUNDS`.
+2. Nothing names or persists the pairing.
+3. `gui_study_config` is written only after `Study.run` returns (`backend_study.py:652`), so an interrupted store is
+   invisible to pairing and to `study_context`.
+4. The unsteady side (cost ~70 vs ~1.5 units) is spent on points that `regime_mask` later discards (stable flow, or
+   shedding not saturated).
+
+A single union-schema `Dataset` was rejected: `Study` hashes the model identity, `Dataset.append` demotes OK rows with
+missing scalars to `OTHER`, and every consumer would subset by regime anyway. Both stores stay ordinary `DatasetStore`s;
+`uqkit.core` is **not modified**.
+
+## 1. Facts this relies on (verified)
+
+* Steady and unsteady `CylinderModel` at level0 give identical `mesh_id` (`9306e9c65c08df00`) and 1568 nodes.
+  They differ in field names, the time axis of `*_cycle` fields (nt=16) and cost.
+* `Study.run` extends `plan_U.npy` through `design.generate(space, n, rng, existing=plan)`; resume is by config hash.
+* `Workbench`, `fit_workbench`, `regime_mask`, `share_colour_limits`, `COUNTERPARTS` already exist and are reused.
+
+## 2. Pair directory
+
+```
+runs/gui_pairs/<name>/
+    pair.json            manifest (below)
+    members/<id>/        a DatasetStore each (created by Study, unmodified format)
+    pool_U.npy           ordered candidate pool for adaptive members (unit cube)
+```
+
+Paths in `pair.json` are relative, so the directory can be moved or shared whole. Stores outside the directory are
+allowed (absolute path) for adopting existing campaigns.
+
+```jsonc
+{
+  "schema": "ufe.pair/1", "name": "...", "created": "...",
+  "invariants": {"space_hash": "...", "box": {...}, "fixed": {...}, "mass": "consistent"},
+  "members": [
+    {"id": "base", "role": "base", "mode": "steady", "level": "level0", "stability": 1,
+     "store": "members/base", "mesh_id": "...", "design": {"name": "Sobol", "n": 120, "seed": 0}},
+    {"id": "shed", "role": "regime", "mode": "unsteady", "level": "level0",
+     "store": "members/shed", "mesh_id": "...",
+     "design": {"name": "adaptive", "from": "base", "n": 40, "p_min": 0.3, "pool": 4096, "seed": 1}}
+  ],
+  "classifier": {"member": "base", "scalar": "lambda1_re", "positive_means": "shed"},
+  "regimes": {"stable": "base", "shed": "shed"},
+  "quantity_map": [["cd","cd_mean"],["cl","cl_mean"],["dp","dp_mean"],["|vel|","|vel_mean|"],["p","p_mean"],["omega","omega_mean"]],
+  "state": {"base": "done", "shed": "planned"}
+}
+```
+
+* **Member list.** One `role: "base"` (carries the classifier scalar) and one or more `role: "regime"`. `regimes`
+  maps a classifier outcome to a member id, so a third regime (another level or mode) is a new entry, not a new format.
+* `quantity_map` replaces the hard-coded `COUNTERPARTS` (kept as the default when creating a pair).
+* **Invariants** checked at creation and on load: same `ParamSpace.config_hash()`, `fixed`, `mass`. `level` and
+  `mesh_id` may differ between members (each member is its own `Workbench`); the UI warns when they do, because
+  node-wise difference views then become unavailable.
+
+## 3. Adaptive design (backend, Qt-free: new `src/ufe_gui/backend_pair.py`)
+
+Phases are idempotent and resumable; `state` records progress.
+
+1. **Base.** Run the steady campaign with `stability >= 1` on a Sobol design over the shared box (a normal `Study`).
+2. **Plan the adaptive member.** Fit a GP on `lambda1_re` (`ba.fit_scalar_surrogate`, same call `fit_pair` uses). Draw a
+   large Sobol pool (`pool` points, same box); compute `P(shed) = Phi(mu / sd)` as `RegimeClassifier.predict` does.
+   Keep candidates with `P >= p_min`, then pick `n` by greedy farthest-point (maximin) in the unit cube, seeded with
+   the base rows that have `lambda1_re > 0`. Order by selection and save `pool_U.npy` **before** launching.
+3. **Run the adaptive member** with `PoolDesign(pool_U)`: a `Design` whose `generate(..., existing=plan)` returns the
+   next rows of the saved pool, and whose config includes a digest of `pool_U`. `Study` resume therefore works
+   unchanged: same pool, same hash.
+4. **Guards.** After step 1, if fewer than `k_min` (default 8) base rows have `lambda1_re > 0` (or fewer than `k_min`
+   have `< 0`), stop with "box does not straddle onset" and propose a wider `Ubar` range; never launch step 3.
+5. *(v2, not in this spec's scope)* refit the classifier with the shed/no-shed outcome of the adaptive rows (runs
+   rejected by `require_shedding` are label evidence near onset) and extend the pool.
+
+Pre-flight cost shown before launch reuses `estimate_cost` for both members and sums them.
+
+## 4. GUI changes
+
+* **Tab 3.** New "regime pair" mode: one shared box (default `CAMPAIGN_BOX` restricted to active parameters), base and
+  adaptive sizes, `p_min`; creates the pair directory and runs phases 1-3 as one `ProcessJob` with per-phase progress.
+  "Adopt existing stores" builds `pair.json` from two stores (validated against invariants).
+* **Tab 7.** The "pair with" combo lists pairs (`pair.json`) first; `compatible_partners` stays as a fallback for stores
+  without a manifest. `fit_pair` / `set_pair` take members keyed by id instead of the literal `steady` / `unsteady`.
+* **Store metadata.** In `_run_study_job`, write `gui_study_config` right after the `Study` is created and the store
+  exists (not after `run`), fixing friction 3. Add `pair` (`name`, `member id`) to the same record.
+
+## 5. Out of scope
+
+Modifying `uqkit.core`; a union-schema store; re-running the base on adaptive points; more than one classifier;
+automatic box widening (guard only reports).
+
+## 6. Tests
+
+Fast, solver-free: a toy two-mode model with an analytic `lambda1_re(theta)` crossing zero inside the box and cheap
+fake unsteady outputs, so the whole pipeline runs in seconds.
+
+* `pair.json` round-trip; invariant violations raise; relative paths survive a directory move.
+* `PoolDesign`: resume after interruption yields identical rows; changed pool changes the hash (mismatch error).
+* Selection: all chosen points satisfy `P >= p_min`; maximin spread beats a random subset; guard fires when the box
+  lies entirely on one side of onset.
+* Interrupted base store still lists as a pair member (friction 3 regression).
+* Offscreen Qt: Tab 3 pair mode creates a pair; Tab 7 opens it and the regime switch works.
+* One slow test (marked `slow`) on the real solver at the coarsest level for a 3-parameter box.
+
+## 7. Implementation order (hand-over chunks)
+
+1. `backend_pair.py`: manifest, invariants, `PoolDesign`, selection, guards, tests (no Qt).
+2. `gui_study_config` early write plus `fit_pair` generalised to members, tests.
+3. Tab 3 pair mode and "adopt", offscreen tests.
+4. Tab 7 integration, docs (`docs/GUI.md`), screenshots.
+
+## 8. Open points
+
+* Default `p_min` (0.3 keeps points on both sides of onset so the unsteady fit sees the transition; 0.5 is cheaper).
+* Whether adaptive rows should also be added to the steady store (they would give the steady side data above onset, but
+  `regime_mask` discards them, so the proposal is no).
