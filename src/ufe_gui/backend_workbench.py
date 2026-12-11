@@ -24,8 +24,9 @@ from ufe_gui import backend_analysis as ba
 from ufe_gui import backend_study as bs
 from ufe_gui.backend import ProcessJob
 
-__all__ = ["COUNTERPARTS", "FieldViewSpec", "FitWorkbenchJob", "PairFits", "RegimeClassifier", "Workbench",
-           "WorkbenchFits", "compatible_partners", "counterpart", "fit_pair", "fit_workbench", "list_stores",
+__all__ = ["COUNTERPARTS", "FieldViewSpec", "FitWorkbenchJob", "MemberFits", "PairFits", "RegimeClassifier",
+           "Workbench", "WorkbenchFits", "compatible_partners", "counterpart", "fit_members", "fit_pair",
+           "fit_workbench", "list_stores",
            "rasterize", "regime_mask", "share_colour_limits", "study_context"]
 
 # steady name <-> unsteady (time-mean) name of the same physical quantity
@@ -148,29 +149,53 @@ class PairFits:
     unsteady: WorkbenchFits
 
 
-def fit_pair(steady: Dataset, unsteady: Dataset, model_cfgs: dict[str, dict], rank: int = 10, emit=None) -> PairFits:
-    """Regime classifier on ``lambda1_re`` of the steady campaign plus one surrogate set per regime."""
-    classifier = ba.fit_scalar_surrogate(steady, {"outputs": ["lambda1_re"], "n_restarts": 3})
+@dataclass
+class MemberFits:
+    """Classifier plus one surrogate set per member of a regime pair (keyed by member id)."""
+
+    classifier: ba.ScalarFitResult
+    members: dict[str, WorkbenchFits]
+
+
+def fit_members(datasets: dict[str, Dataset], modes: dict[str, str], model_cfgs: dict[str, dict | None],
+                classifier_member: str, scalar: str = "lambda1_re", rank: int = 10, emit=None) -> MemberFits:
+    """Regime classifier on ``scalar`` of ``classifier_member`` plus one surrogate set per member.
+
+    ``modes`` maps member id to ``"steady"`` / ``"unsteady"``: it selects which rows describe that member's regime
+    (:func:`regime_mask`).  Progress names are prefixed with the member id.
+    """
+    classifier = ba.fit_scalar_surrogate(datasets[classifier_member], {"outputs": [scalar], "n_restarts": 3})
     fits = {}
-    for mode, ds in (("steady", steady), ("unsteady", unsteady)):
-        mask = regime_mask(ds, mode)
+    for mid, ds in datasets.items():
+        mask = regime_mask(ds, modes[mid])
         if mask.sum() < 6:
-            raise ValueError(f"only {int(mask.sum())} usable {mode} runs (need at least 6)")
-        def tagged(msg, mode=mode):
-            emit({**msg, "name": f"{mode}: {msg['name']}"})
-        fits[mode] = fit_workbench(ds.subset(mask), model_cfgs[mode], rank, tagged if emit else None,
-                                   exclude=_PAIR_DIAGNOSTICS)
-    return PairFits(classifier, fits["steady"], fits["unsteady"])
+            raise ValueError(f"only {int(mask.sum())} usable {mid} runs (need at least 6)")
+
+        def tagged(msg, mid=mid):
+            emit({**msg, "name": f"{mid}: {msg['name']}"})
+        fits[mid] = fit_workbench(ds.subset(mask), model_cfgs.get(mid), rank, tagged if emit else None,
+                                  exclude=_PAIR_DIAGNOSTICS)
+    return MemberFits(classifier, fits)
+
+
+def fit_pair(steady: Dataset, unsteady: Dataset, model_cfgs: dict[str, dict], rank: int = 10, emit=None) -> PairFits:
+    """Two-member case of :func:`fit_members` (ids ``steady`` and ``unsteady``), kept for Tab 7."""
+    out = fit_members({"steady": steady, "unsteady": unsteady}, {"steady": "steady", "unsteady": "unsteady"},
+                      model_cfgs, "steady", "lambda1_re", rank, emit)
+    return PairFits(out.classifier, out.members["steady"], out.members["unsteady"])
 
 
 def _run_fit_workbench_job(payload: dict[str, Any], emit):  # pragma: no cover - child process
+    if "members" in payload:
+        return fit_members(payload["members"], payload["modes"], payload["model_cfgs"], payload["classifier_member"],
+                           payload["scalar"], payload["rank"], emit)
     if "unsteady" in payload:
         return fit_pair(payload["steady"], payload["unsteady"], payload["model_cfgs"], payload["rank"], emit)
     return fit_workbench(payload["dataset"], payload["model_cfg"], payload["rank"], emit)
 
 
 class FitWorkbenchJob(ProcessJob):
-    """Surrogates of one campaign, or of a regime pair (see :meth:`pair`)."""
+    """Surrogates of one campaign, of a steady/unsteady pair (:meth:`pair`) or of a member list (:meth:`members`)."""
 
     def __init__(self, ds: Dataset | None, model_cfg: dict[str, Any] | None, rank: int,
                  payload: dict[str, Any] | None = None) -> None:
@@ -181,6 +206,12 @@ class FitWorkbenchJob(ProcessJob):
     def pair(cls, steady: Dataset, unsteady: Dataset, model_cfgs: dict[str, dict], rank: int) -> FitWorkbenchJob:
         return cls(None, None, rank, {"steady": steady, "unsteady": unsteady, "model_cfgs": model_cfgs,
                                       "rank": int(rank)})
+
+    @classmethod
+    def members(cls, datasets: dict[str, Dataset], modes: dict[str, str], model_cfgs: dict[str, dict | None],
+                classifier_member: str, rank: int, scalar: str = "lambda1_re") -> FitWorkbenchJob:
+        return cls(None, None, rank, {"members": datasets, "modes": modes, "model_cfgs": model_cfgs,
+                                      "classifier_member": classifier_member, "scalar": scalar, "rank": int(rank)})
 
 
 @dataclass(frozen=True)

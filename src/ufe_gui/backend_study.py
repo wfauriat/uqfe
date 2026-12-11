@@ -73,10 +73,12 @@ __all__ = [
     "import_campaign_csv",
     "load_store",
     "preview_design",
+    "record_study_config",
     "row_to_run_config",
     "rows_to_space_and_fixed",
     "space_to_param_rows",
     "study_config_hash",
+    "study_config_record",
     "template_mesh_for_level",
     "validate_geometry_corners",
 ]
@@ -439,6 +441,10 @@ def build_design(design_cfg: dict[str, Any]):
         return Halton(seed=design_cfg.get("seed", 0), scramble=bool(design_cfg.get("scramble", True)))
     if name == "MonteCarlo":
         return MonteCarlo()
+    if name == "Pool":      # adaptive regime member: replays the pool saved by ufe_gui.backend_pair.plan_adaptive
+        from ufe_gui.backend_pair import PoolDesign
+
+        return PoolDesign.from_file(design_cfg["path"])
     if name == "MorrisTrajectories":
         return MorrisTrajectories(
             levels=int(design_cfg.get("levels", 4)),
@@ -519,9 +525,13 @@ def build_study_payload(
     store_path: str,
     workers: int = 1,
     chunk_size: int | None = None,
+    pair: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Create the plain JSON-serialisable payload for :class:`StudyJob`."""
-    return {
+    """Create the plain JSON-serialisable payload for :class:`StudyJob`.
+
+    ``pair`` (``{"name": ..., "member": ...}``) tags the store as a member of a regime pair (``gui_pair``).
+    """
+    payload = {
         "model": dict(model_cfg),
         "space": space.to_config(),
         "fixed": {k: float(v) for k, v in fixed.items()},
@@ -532,6 +542,9 @@ def build_study_payload(
         "workers": max(1, int(workers)),
         "chunk_size": None if chunk_size is None else int(chunk_size),
     }
+    if pair:
+        payload["pair"] = {"name": str(pair["name"]), "member": str(pair["member"])}
+    return payload
 
 
 def _diff_dicts(a: dict[str, Any], b: dict[str, Any], prefix: str = "") -> list[str]:
@@ -547,6 +560,27 @@ def _diff_dicts(a: dict[str, Any], b: dict[str, Any], prefix: str = "") -> list[
     return diffs
 
 
+_RECORD_KEYS = ("model", "space", "fixed", "design", "seed")
+
+
+def study_config_record(payload: dict[str, Any]) -> dict[str, Any]:
+    """The part of a study payload kept in the store as ``gui_study_config`` (what identifies the campaign)."""
+    return {k: payload[k] for k in _RECORD_KEYS if k in payload}
+
+
+def record_study_config(store: DatasetStore, payload: dict[str, Any]) -> None:
+    """Write ``gui_study_config`` (and ``gui_pair`` when the payload belongs to a regime pair) into the manifest.
+
+    Called as soon as the store exists, not when the campaign ends, so an interrupted or cancelled campaign is still
+    recognised by Tab 7 pairing and ``study_context``.  The pair tag is a sibling key, not part of
+    ``gui_study_config``, so it never takes part in the config comparison of a resume.
+    """
+    extra: dict[str, Any] = {"gui_study_config": study_config_record(payload)}
+    if payload.get("pair"):
+        extra["gui_pair"] = dict(payload["pair"])
+    store.update_extra(**extra)
+
+
 def check_store_compatibility(store_path: str, payload: dict[str, Any]) -> list[str]:
     """Return a list of differing config keys if ``store_path`` exists with a different GUI config."""
     store = DatasetStore(Path(store_path))
@@ -554,7 +588,7 @@ def check_store_compatibility(store_path: str, payload: dict[str, Any]) -> list[
         return []
     extra = store.extra()
     stored_cfg = extra.get("gui_study_config")
-    cur_cfg = {k: payload[k] for k in ("model", "space", "fixed", "design", "seed") if k in payload}
+    cur_cfg = study_config_record(payload)
     if stored_cfg is not None:
         return _diff_dicts(stored_cfg, cur_cfg)
     return []
@@ -611,6 +645,9 @@ def _run_study_job(payload: dict[str, Any], emit) -> StudyResult:  # pragma: no 
     if isinstance(design, MorrisTrajectories):
         r = max(1, int(payload["design"].get("r", max(1, n // (study_space.d + 1)))))
         n = design.n_points(r, study_space.d)
+    design_pool = getattr(design, "pool", None)
+    if design_pool is not None:              # a Pool design cannot give more points than it holds
+        n = min(n, len(design_pool))
     seed = int(payload.get("seed", 0))
     workers = max(1, int(payload.get("workers", 1)))
     chunk_size = payload.get("chunk_size")
@@ -632,6 +669,8 @@ def _run_study_job(payload: dict[str, Any], emit) -> StudyResult:  # pragma: no 
     ex = SerialExecutor() if workers == 1 else LocalPoolExecutor(workers=workers, blas_threads=1)
     try:
         try:
+            study.open()                                  # creates the store, or raises ConfigMismatchError
+            record_study_config(study.store, payload)     # recorded now: an interrupted campaign stays identifiable
             ds = study.run(ex, n=n, progress=on_progress, progress_per_run=True)   # one event per finished run
         except ConfigMismatchError as exc:
             diffs = check_store_compatibility(store_path, payload)
@@ -648,8 +687,6 @@ def _run_study_job(payload: dict[str, Any], emit) -> StudyResult:  # pragma: no 
     else:
         ex.close()
 
-    gui_cfg = {k: payload[k] for k in ("model", "space", "fixed", "design", "seed") if k in payload}
-    study.store.update_extra(gui_study_config=gui_cfg)
     emit({"stage": "progress", "done": int(ds.n), "n": int(n)})
     return StudyResult(
         store_path=store_path,

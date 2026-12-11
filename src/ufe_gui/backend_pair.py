@@ -249,7 +249,7 @@ def adopt_pair(pair_dir: str | Path, name: str, stores: dict[str, str], base: st
                regimes: dict[str, str] | None = None) -> PairSpec:
     """Build ``pair.json`` from existing stores (``{member id: store path}``) and validate their invariants.
 
-    Each store needs its ``gui_study_config`` record (written by a completed GUI campaign).  Without ``regimes`` the
+    Each store needs its ``gui_study_config`` record (written when a GUI campaign starts).  Without ``regimes`` the
     pair must be one base plus one other member, mapped to ``stable`` and ``shed``.
     """
     if base not in stores:
@@ -267,7 +267,8 @@ def adopt_pair(pair_dir: str | Path, name: str, stores: dict[str, str], base: st
             raise PairError(f"{mid}: no dataset store at {path}")
         cfg = store.extra().get("gui_study_config")
         if not cfg or "model" not in cfg:
-            raise PairError(f"{mid}: store {path} has no gui_study_config record (campaign never completed)")
+            raise PairError(f"{mid}: store {path} has no gui_study_config record "
+                            "(it predates the record: resume the campaign once to add it)")
         schema = store.schema()
         mine = make_invariants(schema.space, cfg.get("fixed"), str(cfg["model"].get("mass", "consistent")))
         if inv is None:

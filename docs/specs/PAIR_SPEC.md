@@ -91,8 +91,12 @@ Pre-flight cost shown before launch reuses `estimate_cost` for both members and 
   "Adopt existing stores" builds `pair.json` from two stores (validated against invariants).
 * **Tab 7.** The "pair with" combo lists pairs (`pair.json`) first; `compatible_partners` stays as a fallback for stores
   without a manifest. `fit_pair` / `set_pair` take members keyed by id instead of the literal `steady` / `unsteady`.
-* **Store metadata.** In `_run_study_job`, write `gui_study_config` right after the `Study` is created and the store
-  exists (not after `run`), fixing friction 3. Add `pair` (`name`, `member id`) to the same record.
+* **Store metadata (chunk 2, done).** `_run_study_job` calls `Study.open()` (new public method on `uqkit.exec.Study`)
+  and writes `gui_study_config` right after the store exists, inside the `ConfigMismatchError` handler. The pair tag is
+  a sibling key `gui_pair` (`name`, `member`), not part of `gui_study_config`, so it never enters the resume
+  comparison. A store made before this change gets its record on the next resume. A `{"name": "Pool", "path": ...}`
+  design rebuilds `PoolDesign` in the child process and clamps `n` to the pool size. `fit_members` fits one surrogate
+  set per member id; `fit_pair` is its two-member wrapper (ids `steady`, `unsteady`) so Tab 7 is unchanged until chunk 4.
 
 ## 5. Out of scope
 

@@ -116,6 +116,15 @@ class Study:
                 f"current config is {self.config_hash}")
         self.store.schema().check_compatible(self._template())
 
+    def open(self) -> None:
+        """Create the store (or check it against this configuration) without running anything.
+
+        ``run`` does this itself; call it earlier to have the store, and metadata written
+        next to it, exist before the first run finishes.  Raises ``ConfigMismatchError`` for
+        a store made with another configuration.
+        """
+        self._open()
+
     def _extend_plan(self, n: int) -> np.ndarray:
         plan = self.store.load_plan()
         have = 0 if plan is None else len(plan)
