@@ -623,7 +623,7 @@ class NacaTab(QWidget):
         c = plot_colors()
         if fv is None or self._tri is None or self.bundle is None:
             ax.text(0.5, 0.5, "Run a NACA case to visualise flow fields.", ha="center", va="center",
-                    transform=ax.transAxes, color=c["muted"])
+                    transform=ax.transAxes, color=c["fg"], alpha=0.6)
             self.flow_plot.finish()
             return
         if fv.animated:
@@ -702,7 +702,7 @@ class NacaTab(QWidget):
             ax.grid(alpha=0.25)
         else:
             ax.text(0.5, 0.5, "Force time history appears here for unsteady IPCS runs.",
-                    ha="center", va="center", transform=ax.transAxes, color=c["muted"])
+                    ha="center", va="center", transform=ax.transAxes, color=c["fg"], alpha=0.6)
         self.force_plot.finish()
 
     def redraw_plots(self) -> None:
