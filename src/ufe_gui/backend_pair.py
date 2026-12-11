@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 import warnings
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -27,10 +28,15 @@ from scipy.stats import qmc
 from uqkit.core import Dataset, DatasetStore, ParamSpace
 from uqkit.core.hashing import array_digest
 
-__all__ = ["DEFAULT_QUANTITY_MAP", "K_MIN", "MANIFEST", "P_MIN", "POOL_FILE", "SCHEMA", "STATES", "Member",
-           "OnsetCheck", "OnsetError", "PairCheck", "PairError", "PairSpec", "PoolDesign", "PoolPlan",
-           "adopt_pair", "check_members", "check_onset", "list_pairs", "load_pair", "load_pool", "make_invariants",
-           "plan_adaptive", "select_adaptive_pool", "set_state", "shed_probability", "store_path", "write_pair"]
+from ufe_gui import backend_study as bs
+from ufe_gui.backend import ProcessJob
+
+__all__ = ["DEFAULT_QUANTITY_MAP", "K_MIN", "MANIFEST", "P_MIN", "POOL_FILE", "POOL_SIZE", "SCHEMA", "STATES",
+           "Member", "OnsetCheck", "OnsetError", "PairCheck", "PairError", "PairJob", "PairResult", "PairSpec",
+           "PoolDesign", "PoolPlan", "adopt_pair", "build_pair_payload", "check_members", "check_name", "check_onset",
+           "ensure_pair", "estimate_pair_cost", "list_pairs", "load_pair", "load_pool", "make_invariants",
+           "pair_default_rows", "pair_model_configs", "pair_summary", "plan_adaptive", "select_adaptive_pool",
+           "set_state", "shed_probability", "store_path", "write_pair"]
 
 SCHEMA = "ufe.pair/1"
 MANIFEST = "pair.json"
@@ -61,6 +67,12 @@ class OnsetError(PairError):
 # ---------------------------------------------------------------------------------------------------------------------
 # Manifest
 # ---------------------------------------------------------------------------------------------------------------------
+def check_name(name: str) -> None:
+    """Pair names are directory names: letters, digits, ``_`` and ``-``."""
+    if not _ID.match(name or ""):
+        raise PairError(f"pair name {name!r} must start with a letter or digit and use only letters, digits, _ and -")
+
+
 @dataclass
 class Member:
     id: str
@@ -102,8 +114,7 @@ class PairSpec:
 
     def validate(self) -> None:
         ids = [m.id for m in self.members]
-        if not _ID.match(self.name or ""):
-            raise PairError(f"pair name {self.name!r} must match {_ID.pattern}")
+        check_name(self.name)
         for i in ids:
             if not _ID.match(i):
                 raise PairError(f"member id {i!r} must match {_ID.pattern}")
@@ -252,6 +263,8 @@ def adopt_pair(pair_dir: str | Path, name: str, stores: dict[str, str], base: st
     Each store needs its ``gui_study_config`` record (written when a GUI campaign starts).  Without ``regimes`` the
     pair must be one base plus one other member, mapped to ``stable`` and ``shed``.
     """
+    if (Path(pair_dir) / MANIFEST).is_file():
+        raise PairError(f"a pair already exists in {pair_dir}: use another name")
     if base not in stores:
         raise PairError(f"base {base!r} is not among the stores {list(stores)}")
     others = [i for i in stores if i != base]
@@ -430,3 +443,191 @@ def plan_adaptive(base: Dataset, pair_dir: str | Path, n: int, p_min: float = P_
     os.replace(tmp, d / POOL_FILE)
     plan.check = check
     return plan
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Creating and running a pair (Tab 3 "regime pair")
+# ---------------------------------------------------------------------------------------------------------------------
+def pair_default_rows(include_geometry: bool = False) -> list[dict[str, Any]]:
+    """Editable parameter rows of a pair: one box shared by both regimes (``CAMPAIGN_BOX`` where defined).
+
+    The per-mode defaults of ``DEFAULT_BOUNDS`` cannot be used: their ``Ubar`` ranges are disjoint (steady
+    0.1-0.3, unsteady 0.75-1.25), so no pair could be formed from them.
+    """
+    rows = bs.default_param_rows("cylinder", mode="steady", include_geometry=include_geometry)
+    for r in rows:
+        if r["name"] in bs.CAMPAIGN_BOX:
+            lo, hi = bs.CAMPAIGN_BOX[r["name"]]
+            r.update(p1=float(lo), p2=float(hi), low=float(lo), high=float(hi))
+            r["nominal"] = float(np.clip(r["nominal"], lo, hi))
+    return rows
+
+
+def pair_model_configs(level: str = "level0", stability: int = 1, T: float = 8.0, t_avg: float = 5.0,
+                       cycle_phases: int = 16, require_shedding: bool = True) -> tuple[dict, dict]:
+    """``(base, regime)`` model configs of the standard steady + unsteady cylinder pair."""
+    base = {"kind": "cylinder", "mode": "steady", "level": level, "stability": int(stability)}
+    regime = {"kind": "cylinder", "mode": "unsteady", "level": level, "T": float(T), "t_avg": float(t_avg),
+              "dt": None, "cycle_phases": int(cycle_phases), "require_shedding": bool(require_shedding)}
+    return base, regime
+
+
+def estimate_pair_cost(base_model: dict, regime_model: dict, n_base: int, n_regime: int, workers: int,
+                       pilot_walls: tuple[float | None, float | None] = (None, None)) -> dict[str, float]:
+    """Wall-time estimate (seconds) of both campaigns; the regime part scales with the points actually run."""
+    b = bs.estimate_cost(base_model, n_base, workers, pilot_walls[0])
+    r = bs.estimate_cost(regime_model, n_regime, workers, pilot_walls[1])
+    total = b["total_s"] + r["total_s"]
+    return {"base_s": b["total_s"], "regime_s": r["total_s"], "total_s": total, "total_min": total / 60.0,
+            "base_share": b["total_s"] / total if total > 0 else 0.5}
+
+
+def _member_from_cfg(mid: str, role: str, rel: str, cfg: dict, design: dict) -> Member:
+    return Member(id=mid, role=role, mode=str(cfg.get("mode", "steady")), store=rel,
+                  level=str(cfg.get("level", "level0")), stability=int(cfg.get("stability", 0)), design=design)
+
+
+def ensure_pair(pair_dir: str | Path, name: str, space: ParamSpace, fixed: dict[str, float],
+                base_model: dict, regime_model: dict, base_design: dict, adaptive: dict) -> PairSpec:
+    """Create ``pair.json`` for this set-up, or return the existing one if it describes the same box.
+
+    An existing pair with another box or fixed values is an error (choose another name): its stores must not be
+    mixed with a different campaign.
+    """
+    inv = make_invariants(space, fixed, str(base_model.get("mass", "consistent")))
+    d = Path(pair_dir)
+    if (d / MANIFEST).is_file():
+        spec = load_pair(d)
+        if spec.invariants != inv:
+            diff = [k for k in inv if spec.invariants.get(k) != inv[k]]
+            raise PairError(f"pair {spec.name!r} already exists with a different {diff}: use another name")
+        return spec
+    spec = PairSpec(
+        name=name, invariants=inv,
+        members=[_member_from_cfg("base", "base", "members/base", base_model, dict(base_design)),
+                 _member_from_cfg("shed", "regime", "members/shed", regime_model,
+                                  {"name": "adaptive", "from": "base", **adaptive})],
+        classifier={"member": "base", "scalar": "lambda1_re", "positive_means": "shed"},
+        regimes={"stable": "base", "shed": "shed"})
+    write_pair(d, spec)
+    return spec
+
+
+def build_pair_payload(pair_dir: str, name: str, space: ParamSpace, fixed: dict[str, float], base_model: dict,
+                       regime_model: dict, n_base: int, n_regime: int, seed: int = 0, p_min: float = P_MIN,
+                       pool: int = POOL_SIZE, workers: int = 1, chunk_size: int | None = None) -> dict[str, Any]:
+    """Plain JSON-serialisable payload of :class:`PairJob`."""
+    return {"pair_dir": str(pair_dir), "name": name, "space": space.to_config(),
+            "fixed": {k: float(v) for k, v in fixed.items()}, "base_model": dict(base_model),
+            "regime_model": dict(regime_model), "n_base": int(n_base), "n_regime": int(n_regime), "seed": int(seed),
+            "p_min": float(p_min), "pool": int(pool), "workers": max(1, int(workers)),
+            "chunk_size": None if chunk_size is None else int(chunk_size)}
+
+
+@dataclass
+class PairResult:
+    pair_dir: str
+    n_base: int
+    n_base_ok: int
+    n_regime: int
+    n_regime_ok: int
+    n_eligible: int
+    pool_size: int
+    onset: str
+    wall: float
+    notes: list[str] = field(default_factory=list)
+
+
+def _refresh_mesh_ids(pair_dir: Path) -> None:
+    spec = load_pair(pair_dir)
+    for m in spec.members:
+        st = DatasetStore(store_path(pair_dir, m))
+        if st.exists():
+            ids = _mesh_ids(st.schema())
+            m.mesh_id = next(iter(ids)) if len(ids) == 1 else None
+    write_pair(pair_dir, spec)
+
+
+def _run_pair_job(payload: dict[str, Any], emit) -> PairResult:  # pragma: no cover - child process
+    """Base campaign, adaptive plan, regime campaign.  Every phase is idempotent, so a cancelled job resumes."""
+    t0 = time.perf_counter()
+    pd = Path(payload["pair_dir"])
+    space = ParamSpace.from_config(payload["space"])
+    fixed = payload["fixed"]
+    nb, nr, seed = payload["n_base"], payload["n_regime"], payload["seed"]
+    base_design = {"name": "Sobol", "seed": seed}
+    spec = ensure_pair(pd, payload["name"], space, fixed, payload["base_model"], payload["regime_model"],
+                       {**base_design, "n": nb},
+                       {"n": nr, "p_min": payload["p_min"], "pool": payload["pool"], "seed": seed + 1})
+    cost = estimate_pair_cost(payload["base_model"], payload["regime_model"], nb, nr, payload["workers"])
+    w = max(0.05, min(0.95, cost["base_share"]))
+    spans = {"base": (0.0, w), "plan": (w, w), "shed": (w, 1.0)}
+
+    def phase_emit(phase: str):
+        lo, hi = spans[phase]
+
+        def f(msg: dict) -> None:
+            out = {**msg, "phase": phase}
+            if msg.get("stage") == "progress":
+                out["frac"] = lo + (hi - lo) * msg["done"] / max(msg["n"], 1)
+            emit(out)
+        return f
+
+    def study(member: Member, model: dict, design: dict, n: int, phase: str):
+        sp = bs.build_study_payload(model, space, fixed, design, n=n, seed=seed + (1 if member.role == "regime" else 0),
+                                    store_path=str(store_path(pd, member)), workers=payload["workers"],
+                                    chunk_size=payload["chunk_size"], pair={"name": spec.name, "member": member.id})
+        set_state(pd, member.id, "running")
+        res = bs._run_study_job(sp, phase_emit(phase))
+        set_state(pd, member.id, "done")
+        return res
+
+    base_m, shed_m = spec.member("base"), spec.member("shed")
+    emit({"stage": "phase", "phase": "base", "label": f"steady campaign ({nb} runs)"})
+    base_res = study(base_m, payload["base_model"], base_design, nb, "base")
+
+    emit({"stage": "phase", "phase": "plan", "label": "fit classifier, choose unsteady points", "frac": w})
+    base_ds = DatasetStore(store_path(pd, base_m)).load(mmap=False)
+    shed_store = DatasetStore(store_path(pd, shed_m))
+    started = shed_store.exists() and shed_store.n_rows > 0       # a started regime campaign keeps its pool
+    plan = plan_adaptive(base_ds, pd, nr, p_min=payload["p_min"], pool=payload["pool"], seed=seed + 1,
+                         overwrite=not started)
+    notes = [f"base: {plan.check.message}"] if plan.check else ["pool reused (regime campaign already started)"]
+    if plan.short:
+        notes.append(f"only {len(plan.U)} of {nr} requested points reach P(shed) >= {payload['p_min']}")
+    emit({"stage": "plan", "n_points": int(len(plan.U)), "n_eligible": plan.n_eligible, "notes": notes})
+
+    emit({"stage": "phase", "phase": "shed", "label": f"unsteady campaign ({len(plan.U)} adaptive runs)"})
+    shed_res = study(shed_m, payload["regime_model"], {"name": "Pool", "path": str(pd / POOL_FILE)}, nr, "shed")
+    _refresh_mesh_ids(pd)
+    return PairResult(str(pd), base_res.n_rows, base_res.n_ok, shed_res.n_rows, shed_res.n_ok, plan.n_eligible,
+                      int(len(plan.U)), notes[0], time.perf_counter() - t0, notes)
+
+
+class PairJob(ProcessJob):
+    """Steady campaign, adaptive plan and regime campaign of one pair, in a spawned child process."""
+
+    def __init__(self, payload: dict[str, Any]) -> None:
+        self.pair_dir = str(payload["pair_dir"])
+        super().__init__("ufe_gui.backend_pair._run_pair_job", dict(payload))
+
+
+def pair_summary(pair_dir: str | Path) -> dict[str, Any]:
+    """What the UI shows about a pair: members with rows and state, invariant checks, onset, pool size."""
+    spec = load_pair(pair_dir)
+    members = []
+    for m in spec.members:
+        st = DatasetStore(store_path(pair_dir, m))
+        n = n_ok = 0
+        if st.exists():
+            n = st.n_rows
+            n_ok = int(st.load(mmap=False).valid().sum()) if n else 0
+        members.append({"id": m.id, "mode": m.mode, "role": m.role, "state": spec.state[m.id], "n_rows": n,
+                        "n_ok": n_ok, "requested": int(m.design.get("n", 0)), "exists": st.exists()})
+    onset = None
+    base_store = DatasetStore(store_path(pair_dir, spec.base))
+    if base_store.exists() and base_store.n_rows:
+        onset = check_onset(base_store.load(mmap=False), spec.classifier["scalar"])
+    pool = load_pool(pair_dir)
+    return {"spec": spec, "members": members, "checks": check_members(pair_dir, spec), "onset": onset,
+            "pool": None if pool is None else int(len(pool))}

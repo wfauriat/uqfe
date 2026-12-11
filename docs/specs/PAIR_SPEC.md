@@ -86,9 +86,14 @@ Pre-flight cost shown before launch reuses `estimate_cost` for both members and 
 
 ## 4. GUI changes
 
-* **Tab 3.** New "regime pair" mode: one shared box (default `CAMPAIGN_BOX` restricted to active parameters), base and
-  adaptive sizes, `p_min`; creates the pair directory and runs phases 1-3 as one `ProcessJob` with per-phase progress.
-  "Adopt existing stores" builds `pair.json` from two stores (validated against invariants).
+* **Tab 3 (chunk 3, done).** A "Regime pair" page (`ufe_gui/pair_panel.py`, Qt layer over `backend_pair`) with its own
+  shared box (`pair_default_rows`: `CAMPAIGN_BOX`, since the per-mode defaults are disjoint), sizes, `p_min` (0.30),
+  cost estimate and a Re / share-above-onset hint. `PairJob` runs three idempotent phases in one child process by
+  calling `_run_study_job` for each study: steady + stability, `plan_adaptive`, then the regime study on
+  `{"name": "Pool"}`. The pool is re-planned until the regime campaign has its first rows, then frozen. A cancelled
+  job resumes from the stored runs. "Existing pairs" summarises members, onset check and invariant errors; "Adopt"
+  builds `pair.json` from two stores and refuses to overwrite an existing pair. The page is deliberately separate
+  from the single-campaign form on the left of Tab 3 (two boxes, two Run buttons: captioned in the page).
 * **Tab 7.** The "pair with" combo lists pairs (`pair.json`) first; `compatible_partners` stays as a fallback for stores
   without a manifest. `fit_pair` / `set_pair` take members keyed by id instead of the literal `steady` / `unsteady`.
 * **Store metadata (chunk 2, done).** `_run_study_job` calls `Study.open()` (new public method on `uqkit.exec.Study`)
@@ -122,6 +127,13 @@ fake unsteady outputs, so the whole pipeline runs in seconds.
 2. `gui_study_config` early write plus `fit_pair` generalised to members, tests.
 3. Tab 3 pair mode and "adopt", offscreen tests.
 4. Tab 7 integration, docs (`docs/GUI.md`), screenshots.
+
+## 7b. Real-solver finding (chunk 3)
+
+Default `CAMPAIGN_BOX` (Ubar 0.2-1.1, R = 0.05) spans Re about 18 to 122 against an onset near 49 (DFG circle), so
+about two thirds of the box sheds. With 20 steady runs the real guard fired (13 shedding / 7 stable, 8 of each
+needed); the panel default of 64 runs is expected to leave about 19 stable. The panel shows the share above onset
+before launch. The slow test uses Ubar 0.2-0.8 and 24 steady runs.
 
 ## 8. Open points
 

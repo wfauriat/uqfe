@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 
 from ufe_gui import backend_study as bs
 from ufe_gui.canvas import PlotPanel
+from ufe_gui.pair_panel import PairPanel
 from ufe_gui.state import AppState
 from ufe_gui.theme import plot_colors
 from ufe_gui.widgets import ParamTable, ProgressStrip
@@ -369,6 +370,11 @@ class CampaignTab(QWidget):
         dsl.addWidget(self.table_view, 1)
         self.right_tabs.addTab(ds_page, "Dataset")
 
+        # Tab D: regime pair (steady + adaptive unsteady campaign over one box)
+        self.pair_panel = PairPanel(state)
+        self.pair_panel.log.connect(self.log)
+        self.right_tabs.addTab(self.pair_panel, "Regime pair")
+
         rl.addWidget(self.right_tabs, 1)
 
         split = QSplitter()
@@ -698,7 +704,7 @@ class CampaignTab(QWidget):
     def running(self) -> bool:
         return (self.job is not None and self.job.state == "running") or (
             self.pilot_job is not None and self.pilot_job.state == "running"
-        )
+        ) or self.pair_panel.running
 
     def start_campaign(self) -> bool:
         if self.running:
@@ -748,6 +754,7 @@ class CampaignTab(QWidget):
         if self.pilot_job is not None and self.pilot_job.state == "running":
             self.pilot_job.cancel()
             self._finish_pilot()
+        self.pair_panel.stop()
 
     def _poll(self) -> None:
         if self.pilot_job is not None:

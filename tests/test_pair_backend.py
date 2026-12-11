@@ -105,6 +105,7 @@ def test_a_third_regime_is_just_another_member(tmp_path):
 
 @pytest.mark.parametrize("change, msg", [
     (dict(name="bad name"), "pair name"),
+    (dict(name=""), "pair name"),
     (dict(classifier={"member": "shed", "scalar": "lambda1_re"}), "classifier member"),
     (dict(regimes={"stable": "base"}), "reference every member"),
     (dict(regimes={"stable": "base", "shed": "ghost"}), "reference every member"),
