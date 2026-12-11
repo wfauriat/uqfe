@@ -166,6 +166,8 @@ def run(cfg: RunConfig, out_dir: str | None = None, restart: str | None = None, 
                     "p": sol.p[:, None].copy(),
                     "omega": setup.ops.vorticity_p1(sol.U)[:, None].copy(),
                 }
+                if getattr(sol, "nu_t", None) is not None:
+                    res.fields["nu_t"] = sol.nu_t[:, None].copy()
             raise _SteadyDone
         if restart:
             s.load_state(restart, expect={"restart_key": cfg.restart_key()})

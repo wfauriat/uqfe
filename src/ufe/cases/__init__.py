@@ -6,7 +6,7 @@ from typing import Any
 
 from ufe.cases import airfoil_channel, cylinder_channel
 from ufe.cases.spec import CaseSpec, ParamSpec, TagKind, TagSpec, get_case_spec, register_family
-from ufe.config import MeshConfig, NumericsConfig, PhysicsConfig, RunConfig
+from ufe.config import MeshConfig, NumericsConfig, PhysicsConfig, RunConfig, TurbulenceConfig
 
 __all__ = [
     "CaseSpec",
@@ -48,5 +48,13 @@ PRESETS = {
         mesh=MeshConfig(geometry={"aoa": 0.3141592653589793}),
         physics=PhysicsConfig(nu=4e-4, Ubar=1.0, ramp=0.5),
         numerics=NumericsConfig(solver="ipcs", dt=5e-4, T=6.0),
+    ),
+    # NACA 0012 steady SA-neg RANS, Re_c = 10_000, AoA = 4 deg
+    "naca0012-sa": RunConfig(
+        case="airfoil_channel",
+        mesh=MeshConfig(geometry={"aoa": 0.06981317007977318}),
+        physics=PhysicsConfig(nu=2e-5, Ubar=1.0, ramp=0.0),
+        numerics=NumericsConfig(solver="steady", T=0.0),
+        turbulence=TurbulenceConfig(model="sa_neg", chi_inf=3.0),
     ),
 }

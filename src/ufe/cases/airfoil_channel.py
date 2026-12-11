@@ -34,9 +34,9 @@ from ufe.mesh import (
     drect,
     mesh_quality,
 )
-from ufe.physics import TaylorHoodOperators
+from ufe.physics import SAConstants, SAOperators, TaylorHoodOperators
 from ufe.qoi import force_coefficients, point_matrix
-from ufe.solvers import IPCS, SteadyNS
+from ufe.solvers import IPCS, SteadyNS, SteadyRANS
 from ufe.solvers.sensitivity import force_sensitivities, state_sensitivities
 from ufe.solvers.stability import leading_eigenpairs
 from ufe.status import SolverFailure
@@ -439,7 +439,34 @@ class AirfoilSetup:
         return out, dxs
 
     def solve_steady(self) -> tuple[dict[str, float], object]:
-        nm, oc, ph = self.cfg.numerics, self.cfg.outputs, self.cfg.physics
+        nm, oc, ph, tb = self.cfg.numerics, self.cfg.outputs, self.cfg.physics, self.cfg.turbulence
+        if isinstance(self.solver, SteadyRANS):
+            nu0 = ph.Ubar * self.D / 200.0 if nm.continuation else None
+            r = self.solver.solve(
+                chi_inf=tb.chi_inf, tol=nm.rans_tol, maxit=nm.rans_maxit,
+                relax_u=nm.rans_relax_u, ptc_dtau0=nm.ptc_dtau0, continuation_nu0=nu0,
+            )
+            q = self.qoi(r.forces, r.p)
+            ns_s = self.solver.ns
+            # Pitching moment from variable-nu residual
+            g = geometry(self.cfg.mesh)
+            R = ns_s.residual(r.x)
+            c = ns_s._force_rows["airfoil"]
+            coords = self.V.dof_coords[c]
+            fx, fy = -R[c], -R[ns_s.nd + c]
+            M = float(np.sum((coords[:, 1] - g["cy"]) * fx - (coords[:, 0] - g["cx"]) * fy))
+            cm = 2.0 * M / (ph.Ubar ** 2 * self.D ** 2)
+            ld = float(q["cl"] / q["cd"]) if abs(q["cd"]) > 1e-15 else float("nan")
+            nut_max = float(np.max(r.nu_t) / ph.nu) if r.nu_t is not None else 0.0
+            q.update(
+                cm=cm, ld=ld, nut_max_ratio=nut_max, iterations=r.iterations,
+                method=r.method, stages=r.stages, residual=r.residual,
+                sa_residual=r.sa_residuals[-1] if r.sa_residuals else float("nan"),
+            )
+            if self.mesh_quality is not None:
+                q.update(min_angle_deg=self.mesh_quality.min_angle_deg, min_det_ratio=self.mesh_quality.min_det_ratio)
+            return q, r
+
         nu0 = ph.Ubar * self.D / 20.0 if nm.continuation else None
         r = self.solver.solve(
             tol=nm.tol, maxit=nm.maxit, method=nm.steady_method,
@@ -486,7 +513,7 @@ def _build_base_cached(mc_key: str, quad_degree: int):
 
 
 def setup(cfg: RunConfig, mesh: Mesh | None = None) -> AirfoilSetup:
-    mc, ph, nm = cfg.mesh, cfg.physics, cfg.numerics
+    mc, ph, nm, tb = cfg.mesh, cfg.physics, cfg.numerics, cfg.turbulence
     g = geometry(mc)
     if mesh is None:
         mesh, V, Q, ops, probes, qual = _build_base_cached(canonical_json(mc), nm.quad_degree)
@@ -498,6 +525,8 @@ def setup(cfg: RunConfig, mesh: Mesh | None = None) -> AirfoilSetup:
         ops = TaylorHoodOperators(V, Q, degree=nm.quad_degree)
         probes = point_matrix(Q, airfoil_probes(g))
     if nm.solver == "ipcs":
+        if tb.model != "none":
+            raise NotImplementedError(f"turbulence model {tb.model!r} is supported for steady RANS only")
         bc = {"inflow": inflow_profile(g, ph.Ubar, ph.tilt, ph.ramp), "airfoil": 0.0}
         solver = IPCS(
             ops, ph.nu, nm.dt, bc, pressure_dirichlet=("outflow",),
@@ -506,10 +535,22 @@ def setup(cfg: RunConfig, mesh: Mesh | None = None) -> AirfoilSetup:
         )
     elif nm.solver == "steady":
         bc = {"inflow": inflow_profile(g, ph.Ubar, ph.tilt, ramp=0.0), "airfoil": 0.0}
-        solver = SteadyNS(
+        ns_solver = SteadyNS(
             ops, ph.nu, bc, pin_pressure=False, force_tags=("airfoil",),
             method=nm.steady_method, slip_y_tags=("wall",),
         )
+        if tb.model == "none":
+            solver = ns_solver
+        elif tb.model == "sa_neg":
+            S = Q if tb.sa_order == 1 else V
+            sa_ops = SAOperators(
+                V, S, wall_tags=("airfoil",), degree=nm.quad_degree,
+                constants=SAConstants.from_overrides(tb.params), supg=tb.supg,
+            )
+            sa_bc = {"inflow": tb.chi_inf * ph.nu, "airfoil": 0.0}
+            solver = SteadyRANS(ns_solver, sa_ops, sa_bc)
+        else:
+            raise ValueError(f"unknown turbulence model {tb.model!r} (have: 'none', 'sa_neg')")
     else:
         raise NotImplementedError(f"solver {nm.solver!r} for airfoil_channel (have: ipcs, steady)")
     u_peak = ph.Ubar * (1.0 + abs(ph.tilt))

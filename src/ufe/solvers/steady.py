@@ -104,12 +104,18 @@ class SteadyNS:
         self.degree_rhs = degree_rhs
         self._DT = sp.bmat([[-ops.Dx.T], [-ops.Dy.T]]).tocsr()
         self.n_factorizations = 0
+        self._Kb: sp.csr_matrix | None = None
         self.set_nu(nu)
 
     # -- data ------------------------------------------------------------------------------------------------
     def set_nu(self, nu: float) -> None:
         self.nu = float(nu)
         self._K = (self.nu * self.ops.K2).tocsr()
+        self._Kb = None
+
+    def set_nu_field(self, nu_q: np.ndarray | None) -> None:
+        """Set spatially varying quadrature-point effective viscosity ``nu_q`` (uses symmetric-gradient form)."""
+        self._Kb = None if nu_q is None else self.ops.stiffness_sym(nu_q)
 
     def bc_values(self, t: float = 0.0, bc: Mapping[str, object] | None = None) -> np.ndarray:
         """Dirichlet values ``(len(B), 2)`` (tags in order, later tags win on shared dofs); ``bc`` evaluates another
@@ -151,7 +157,11 @@ class SteadyNS:
         """Full residual ``R(x)`` (all rows, Dirichlet rows included: their sums are the boundary reactions)."""
         ops = self.ops
         U, p = self.split(x)
-        r1 = self._K @ U - np.column_stack([ops.Dx.T @ p, ops.Dy.T @ p])
+        if self._Kb is not None:
+            ku = self._Kb @ np.concatenate([U[:, 0], U[:, 1]])
+            r1 = np.column_stack([ku[:self.nd] - ops.Dx.T @ p, ku[self.nd:] - ops.Dy.T @ p])
+        else:
+            r1 = self._K @ U - np.column_stack([ops.Dx.T @ p, ops.Dy.T @ p])
         if nonlinear:
             r1 = r1 + ops.convect_fast(U)
         R = np.concatenate([r1[:, 0], r1[:, 1], -(ops.Dx @ U[:, 0] + ops.Dy @ U[:, 1])])
@@ -162,8 +172,11 @@ class SteadyNS:
         viscosity ``nu`` (default: the solver's current one).  A state stored in a :class:`SteadyResult` must be
         linearised with its own ``res.nu``: use :meth:`jacobian_at`."""
         U, _ = self.split(x)
-        K = self._K if nu is None or nu == self.nu else (nu * self.ops.K2).tocsr()
-        Kb = sp.block_diag([K, K])
+        if self._Kb is not None and nu is None:
+            Kb = self._Kb
+        else:
+            K = self._K if nu is None or nu == self.nu else (nu * self.ops.K2).tocsr()
+            Kb = sp.block_diag([K, K])
         if newton:
             A = Kb + self.ops.convection_jacobian(U)
         else:
@@ -201,8 +214,16 @@ class SteadyNS:
     # -- iterations ------------------------------------------------------------------------------------------
     def _oseen_step(self, x: np.ndarray, b: np.ndarray, W: np.ndarray | None) -> np.ndarray:
         """Solve the linear system with transport velocity ``W`` (``None``: Stokes) for the free unknowns."""
-        A = self._K if W is None else (self._K + self.convection_matrix(W)).tocsr()
-        S = sp.bmat([[sp.block_diag([A, A]), self._DT], [self._DT.T, None]]).tocsr()
+        if self._Kb is not None:
+            if W is None:
+                A = self._Kb
+            else:
+                C = self.convection_matrix(W)
+                A = (self._Kb + sp.block_diag([C, C])).tocsr()
+            S = sp.bmat([[A, self._DT], [self._DT.T, None]]).tocsr()
+        else:
+            A = self._K if W is None else (self._K + self.convection_matrix(W)).tocsr()
+            S = sp.bmat([[sp.block_diag([A, A]), self._DT], [self._DT.T, None]]).tocsr()
         F, X = self.free, self.fixed
         rhs = b[F] - S[F][:, X] @ x[X]
         try:

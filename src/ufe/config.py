@@ -16,11 +16,11 @@ from typing import Any
 
 import numpy as np
 
-__all__ = ["canonical_json", "config_hash", "MeshConfig", "PhysicsConfig", "NumericsConfig", "OutputConfig",
-           "RunConfig", "SCHEMA_VERSION"]
+__all__ = ["canonical_json", "config_hash", "MeshConfig", "PhysicsConfig", "TurbulenceConfig", "NumericsConfig",
+           "OutputConfig", "RunConfig", "SCHEMA_VERSION"]
 
-SCHEMA_VERSION = "ufe.run/5"
-READABLE_SCHEMAS = ("ufe.run/1", "ufe.run/2", "ufe.run/3", "ufe.run/4", "ufe.run/5")
+SCHEMA_VERSION = "ufe.run/6"
+READABLE_SCHEMAS = ("ufe.run/1", "ufe.run/2", "ufe.run/3", "ufe.run/4", "ufe.run/5", "ufe.run/6")
 # (older schemas get defaults for new fields)
 
 
@@ -93,6 +93,17 @@ class PhysicsConfig:
 
 
 @dataclass(frozen=True)
+class TurbulenceConfig:
+    """RANS turbulence closure configuration (``model="none"`` laminar default, or ``"sa_neg"``)."""
+
+    model: str = "none"
+    chi_inf: float = 3.0
+    sa_order: int = 1
+    supg: bool = True
+    params: dict[str, float] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class NumericsConfig:
     """``solver``: "ipcs" (time marching to ``T``) or "steady" (coupled steady solver, ``tol``/``maxit``).
     ``steady_method``: "newton" (relative residual ``tol``) or "picard" (relative increment ``tol``);
@@ -112,6 +123,10 @@ class NumericsConfig:
     steady_method: str = "newton"
     picard_warmup: int = 0
     continuation: bool = True
+    rans_tol: float = 1e-8
+    rans_maxit: int = 80
+    rans_relax_u: float = 0.8
+    ptc_dtau0: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -156,6 +171,7 @@ class RunConfig:
     physics: PhysicsConfig = field(default_factory=PhysicsConfig)
     numerics: NumericsConfig = field(default_factory=NumericsConfig)
     outputs: OutputConfig = field(default_factory=OutputConfig)
+    turbulence: TurbulenceConfig = field(default_factory=TurbulenceConfig)
     schema_version: str = SCHEMA_VERSION
 
     def to_dict(self) -> dict[str, Any]:
@@ -167,7 +183,13 @@ class RunConfig:
         sv = d.pop("schema_version", SCHEMA_VERSION)
         if sv not in READABLE_SCHEMAS:
             raise ValueError(f"unsupported schema_version {sv!r} (expected one of {READABLE_SCHEMAS})")
-        sub = {"mesh": MeshConfig, "physics": PhysicsConfig, "numerics": NumericsConfig, "outputs": OutputConfig}
+        sub = {
+            "mesh": MeshConfig,
+            "physics": PhysicsConfig,
+            "numerics": NumericsConfig,
+            "outputs": OutputConfig,
+            "turbulence": TurbulenceConfig,
+        }
         kw = {k: _from_dict(c, d.pop(k, None)) for k, c in sub.items()}
         case = d.pop("case", "cylinder_channel")
         if d:

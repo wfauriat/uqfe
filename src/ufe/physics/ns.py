@@ -110,6 +110,21 @@ class TaylorHoodOperators:
         blk[1][1] = blk[1][1] + C
         return sp.bmat(blk).tocsr()
 
+    def stiffness_sym(self, nu_q: np.ndarray) -> sp.csr_matrix:
+        """Symmetric-gradient viscous block ``(2 nd, 2 nd)`` for quadrature-point viscosity ``nu_q (nq_total,)``.
+
+        Assembles ``int 2 nu_eff S(u) : S(v) dx`` where ``S(u) = (grad u + grad u^T) / 2`` (required whenever
+        ``grad nu_eff != 0``, e.g. RANS eddy viscosity).
+        """
+        o = self._ov
+        nu_q = np.asarray(nu_q, float).ravel()
+        if len(nu_q) != len(self.wq):
+            raise ValueError(f"nu_q length {len(nu_q)} != quadrature point count {len(self.wq)}")
+        k_xx = form(o.dx, o.dx, self.wq, 2.0 * nu_q) + form(o.dy, o.dy, self.wq, nu_q)
+        k_yy = form(o.dx, o.dx, self.wq, nu_q) + form(o.dy, o.dy, self.wq, 2.0 * nu_q)
+        k_xy = form(o.dy, o.dx, self.wq, nu_q)
+        return sp.bmat([[k_xx, k_xy], [k_xy.T, k_yy]]).tocsr()
+
     def convect_fast(self, U: np.ndarray) -> np.ndarray:
         """Same as :meth:`convect` (to round-off) via the fused numba element loop."""
         if njit is None:
