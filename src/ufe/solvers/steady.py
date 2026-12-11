@@ -71,7 +71,7 @@ def _orders(r: list[float]) -> list[float]:
 class SteadyNS:
     def __init__(self, ops: TaylorHoodOperators, nu: float, velocity_bc: Mapping[str, object],
                  pin_pressure: bool = False, force_tags: Sequence[str] = (), degree_rhs: int = 8,
-                 method: str = "newton") -> None:
+                 method: str = "newton", slip_y_tags: Sequence[str] = ()) -> None:
         if method not in ("newton", "picard"):
             raise ValueError(f"steady method {method!r} (have: newton, picard)")
         self.ops, self.method = ops, method
@@ -80,15 +80,22 @@ class SteadyNS:
         per_tag = {t: V.dofs_on(t) for t in velocity_bc}
         B = np.unique(np.concatenate(list(per_tag.values()))) if per_tag else np.zeros(0, np.int64)
         self.B = B
+        self.slip_y_tags = tuple(slip_y_tags)
+        B_sy = (np.unique(np.concatenate([V.dofs_on(t) for t in self.slip_y_tags]))
+                if self.slip_y_tags else np.zeros(0, np.int64))
+        self.B_sy = B_sy
         self._bc_dofs = [(t, np.searchsorted(B, d), V.dof_coords[d]) for t, d in per_tag.items()]
         nd, nv = ops.nd, ops.nv
         self.nd, self.nv, self.N = nd, nv, 2 * nd + nv
-        free_v = np.ones(nd, bool)
-        free_v[B] = False
+        free_vx = np.ones(nd, bool)
+        free_vx[B] = False
+        free_vy = np.ones(nd, bool)
+        free_vy[B] = False
+        free_vy[B_sy] = False
         free_p = np.ones(nv, bool)
         if pin_pressure:
             free_p[0] = False
-        self.free = np.concatenate([np.where(free_v)[0], nd + np.where(free_v)[0], 2 * nd + np.where(free_p)[0]])
+        self.free = np.concatenate([np.where(free_vx)[0], nd + np.where(free_vy)[0], 2 * nd + np.where(free_p)[0]])
         self.fixed = np.setdiff1d(np.arange(self.N), self.free)
         self._vfree = self.free[self.free < 2 * nd]
         self.pinned = pin_pressure
@@ -118,6 +125,8 @@ class SteadyNS:
         """``x`` (copy, zeros by default) with the Dirichlet values written in."""
         ub = self.bc_values() if ub is None else ub
         x = np.zeros(self.N) if x is None else np.array(x, float)
+        if len(self.B_sy):
+            x[self.nd + self.B_sy] = 0.0
         x[self.B], x[self.nd + self.B] = ub[:, 0], ub[:, 1]
         return x
 

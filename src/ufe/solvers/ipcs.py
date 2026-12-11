@@ -28,7 +28,7 @@ BCValue = float | Sequence[float] | Callable[[np.ndarray, float], np.ndarray]
 class IPCS:
     def __init__(self, ops: TaylorHoodOperators, nu: float, dt: float, velocity_bc: Mapping[str, BCValue],
                  pressure_dirichlet: Sequence[str] | None = ("outflow",), lumped_projection: bool = False,
-                 convect: str = "numba", force_tags: Sequence[str] = ()) -> None:
+                 convect: str = "numba", force_tags: Sequence[str] = (), slip_y_tags: Sequence[str] = ()) -> None:
         self.ops, self.nu, self.dt = ops, float(nu), float(dt)
         V, Q = ops.V, ops.Q
         self.lumped = lumped_projection
@@ -39,6 +39,7 @@ class IPCS:
         free = np.ones(V.ndof, bool)
         free[B] = False
         self.B, self.F = B, np.where(free)[0]
+        self.slip_y_tags = tuple(slip_y_tags)
         self._bc = []
         for t, val in velocity_bc.items():
             d = per_tag[t]
@@ -67,6 +68,22 @@ class IPCS:
             self.mL = ops.hrz_lumped_mass()[F]
         else:
             self.lu_M = factorize(ops.M2[F][:, F])
+        if self.slip_y_tags:
+            B_sy = np.unique(np.concatenate([V.dofs_on(t) for t in self.slip_y_tags]))
+            By = np.unique(np.concatenate([B, B_sy]))
+            freey = np.ones(V.ndof, bool)
+            freey[By] = False
+            Fy = np.where(freey)[0]
+            self.By, self.Fy = By, Fy
+            self._b_in_by = np.searchsorted(By, B)
+            self.A_fby = A[Fy][:, By].tocsr()
+            self.lu_Ay = factorize(A[Fy][:, Fy])
+            if lumped_projection:
+                self.mLy = ops.hrz_lumped_mass()[Fy]
+            else:
+                self.lu_My = factorize(ops.M2[Fy][:, Fy])
+        else:
+            self.By = self.Fy = None
         self.lu_P = factorize(ops.Kp[self.p_free][:, self.p_free])
         self.DxT, self.DyT = ops.Dx.T.tocsr(), ops.Dy.T.tocsr()
         # -- force operators restricted to the rows of each force tag
@@ -107,14 +124,26 @@ class IPCS:
         rhs[:, 1] += self.DyT @ p
         ub = self.bc_values(self.t + dt)
         Us = np.empty_like(U)
-        Us[B] = ub
-        Us[F] = self.lu_A.solve(rhs[F] - self.A_fb @ ub)
+        if self.Fy is None:
+            Us[B] = ub
+            Us[F] = self.lu_A.solve(rhs[F] - self.A_fb @ ub)
+        else:
+            Us[B, 0] = ub[:, 0]
+            Us[F, 0] = self.lu_A.solve(rhs[F, 0] - self.A_fb @ ub[:, 0])
+            uby = np.zeros(len(self.By))
+            uby[self._b_in_by] = ub[:, 1]
+            Us[self.By, 1] = uby
+            Us[self.Fy, 1] = self.lu_Ay.solve(rhs[self.Fy, 1] - self.A_fby @ uby)
         div = ops.Dx @ Us[:, 0] + ops.Dy @ Us[:, 1]
         phi = np.zeros(ops.nv)
         phi[self.p_free] = self.lu_P.solve(-div[self.p_free] / dt)
         Un = Us.copy()
         g = np.column_stack([ops.Gx @ phi, ops.Gy @ phi])
-        Un[F] += (-dt * g[F] / self.mL[:, None]) if self.lumped else self.lu_M.solve(-dt * g[F])
+        if self.Fy is None:
+            Un[F] += (-dt * g[F] / self.mL[:, None]) if self.lumped else self.lu_M.solve(-dt * g[F])
+        else:
+            Un[F, 0] += (-dt * g[F, 0] / self.mL) if self.lumped else self.lu_M.solve(-dt * g[F, 0])
+            Un[self.Fy, 1] += (-dt * g[self.Fy, 1] / self.mLy) if self.lumped else self.lu_My.solve(-dt * g[self.Fy, 1])
         pn = p + phi
         Nn = self._convect(Un)
         for t, (c, Mc, Kc, DxTc, DyTc) in self._force.items():
