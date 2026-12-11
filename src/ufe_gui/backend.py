@@ -198,9 +198,17 @@ class RunBundle:
     @classmethod
     def from_result(cls, res) -> RunBundle:
         """From a :class:`ufe.runner.RunResult` (the mesh is rebuilt from the config, a cached, deterministic call)."""
+        from ufe.cases import FAMILIES
+
         pts = cells = None
         try:
-            m, _ = make_mesh_with_quality(res.config.mesh)
+            fam = FAMILIES.get(res.config.case)
+            maker = (
+                fam.make_mesh_with_quality
+                if fam is not None and hasattr(fam, "make_mesh_with_quality")
+                else make_mesh_with_quality
+            )
+            m, _ = maker(res.config.mesh)
             pts, cells = m.points.copy(), m.cells.copy()
         except (MeshError, ValueError):
             pass
@@ -267,6 +275,9 @@ class RunBundle:
             out["u_y"] = FieldView("u_y", f["vel"][:, 1], "RdBu_r", True)
             out["pressure"] = FieldView("pressure", f["p"][:, 0], "coolwarm", True)
             out["vorticity"] = FieldView("vorticity", f["omega"][:, 0], "RdBu_r", True)
+        if "nu_t" in f:
+            nu_ref = max(float(self.config.physics.nu), 1e-30)
+            out["nu_t / nu"] = FieldView("nu_t / nu", f["nu_t"][:, 0] / nu_ref, "magma")
         if "vel_mean" in f:                                                  # unsteady, phase-invariant
             out["mean |u|"] = FieldView("mean |u|", speed(f["vel_mean"]), "viridis", vector=f["vel_mean"])
             out["rms |u|"] = FieldView("rms |u|", speed(f["vel_rms"]), "magma")

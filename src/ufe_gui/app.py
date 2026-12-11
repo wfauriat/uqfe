@@ -25,6 +25,7 @@ from ufe_gui import backend as be
 from ufe_gui.calib_tab import CalibTab
 from ufe_gui.campaign_tab import CampaignTab
 from ufe_gui.case_tab import CaseTab
+from ufe_gui.naca_tab import NacaTab
 from ufe_gui.robust_tab import RobustTab
 from ufe_gui.run_tab import RunTab
 from ufe_gui.state import AppState
@@ -50,6 +51,7 @@ class MainWindow(QMainWindow):
         self.calib_tab = CalibTab(self.state)
         self.robust_tab = RobustTab(self.state)
         self.workbench_tab = WorkbenchTab(self.state)
+        self.naca_tab = NacaTab()
         self.tabs = QTabWidget()
         self.tabs.addTab(self.case_tab, "1  Case")
         self.tabs.addTab(self.run_tab, "2  Run and fields")
@@ -58,6 +60,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.calib_tab, "5  Calibration")
         self.tabs.addTab(self.robust_tab, "6  Robust optimisation")
         self.tabs.addTab(self.workbench_tab, "7  Workbench")
+        self.tabs.addTab(self.naca_tab, "8  NACA / SA")
         self.setCentralWidget(self.tabs)
 
         self.log_view = QPlainTextEdit()
@@ -69,11 +72,12 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, dock)
 
         for w in (self.case_tab, self.run_tab, self.campaign_tab, self.surrogate_tab, self.calib_tab, self.robust_tab,
-                  self.workbench_tab):
+                  self.workbench_tab, self.naca_tab):
             w.log.connect(self.log)
         self.case_tab.run_requested.connect(self.start_run)
         self.run_tab.rerun_requested.connect(lambda: self.start_run(self.case_tab.config()))
         self.run_tab.bundle_ready.connect(lambda b: self.statusBar().showMessage(f"run {b.status}", 8000))
+        self.naca_tab.bundle_ready.connect(lambda b: self.statusBar().showMessage(f"NACA run {b.status}", 8000))
         self.state.open_single_run.connect(self._open_single_run)
         self.state.open_store.connect(self.campaign_tab.load_store_dir)
         self.resizeDocks([dock], [110], Qt.Orientation.Vertical)
@@ -81,8 +85,12 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("ready")
 
     def _open_single_run(self, cfg: RunConfig) -> None:
-        self.case_tab.set_config(cfg)
-        self.tabs.setCurrentWidget(self.case_tab)
+        if cfg.case == "airfoil_channel":
+            self.naca_tab.set_config(cfg)
+            self.tabs.setCurrentWidget(self.naca_tab)
+        else:
+            self.case_tab.set_config(cfg)
+            self.tabs.setCurrentWidget(self.case_tab)
         self.log(f"loaded row as single run (hash {cfg.hash[:12]})")
 
     # -- menus --------------------------------------------------------------------------------------------------
@@ -134,6 +142,7 @@ class MainWindow(QMainWindow):
         self.calib_tab.redraw_plots()
         self.robust_tab.redraw_plots()
         self.workbench_tab.redraw_plots()
+        self.naca_tab.redraw_plots()
 
     # -- actions ------------------------------------------------------------------------------------------------
     def log(self, text: str) -> None:
@@ -164,12 +173,16 @@ class MainWindow(QMainWindow):
         except Exception as e:  # noqa: BLE001 - shown to the user
             QMessageBox.warning(self, "Open case", f"Cannot read {path}:\n{e}")
             return
-        self.case_tab.set_config(cfg)
-        self.tabs.setCurrentWidget(self.case_tab)
+        if cfg.case == "airfoil_channel":
+            self.naca_tab.set_config(cfg)
+            self.tabs.setCurrentWidget(self.naca_tab)
+        else:
+            self.case_tab.set_config(cfg)
+            self.tabs.setCurrentWidget(self.case_tab)
         self.log(f"case loaded from {path}")
 
     def save_config(self) -> None:
-        cfg = self.case_tab.config()
+        cfg = self.naca_tab.config() if self.tabs.currentWidget() is self.naca_tab else self.case_tab.config()
         path = self._ask(True, "Save case", "Run configuration (*.json)", f"case_{cfg.hash[:12]}.json")
         if path:
             with open(path, "w") as f:
@@ -187,13 +200,18 @@ class MainWindow(QMainWindow):
         except Exception as e:  # noqa: BLE001 - shown to the user
             QMessageBox.warning(self, "Open run", f"Cannot read {path}:\n{e}")
             return
-        self.run_tab.show_bundle(b)
-        self.run_tab._set_status(b.status, "ok" if b.ok else "bad", f"loaded from {os.path.basename(path)}")
-        self.tabs.setCurrentWidget(self.run_tab)
+        if b.config.case == "airfoil_channel":
+            self.naca_tab.set_config(b.config)
+            self.naca_tab.set_bundle(b)
+            self.tabs.setCurrentWidget(self.naca_tab)
+        else:
+            self.run_tab.show_bundle(b)
+            self.run_tab._set_status(b.status, "ok" if b.ok else "bad", f"loaded from {os.path.basename(path)}")
+            self.tabs.setCurrentWidget(self.run_tab)
         self.log(f"run loaded from {path}")
 
     def save_run(self) -> None:
-        b = self.run_tab.bundle
+        b = self.naca_tab.bundle if self.tabs.currentWidget() is self.naca_tab else self.run_tab.bundle
         if b is None:
             QMessageBox.information(self, "Save run", "No run to save yet.")
             return
@@ -205,7 +223,8 @@ class MainWindow(QMainWindow):
     def about(self) -> None:
         QMessageBox.about(self, "About", (
             f"<b>ufe GUI {ufe_gui.__version__}</b><br>Desktop front end of the owned 2D finite-element "
-            "incompressible-flow solver <tt>ufe</tt> (P2/P1 Taylor-Hood, IPCS, Newton; DFG cylinder benchmark).<br>"
+            "incompressible-flow solver <tt>ufe</tt> (P2/P1 Taylor-Hood, IPCS, Newton, SA-neg RANS; "
+            "DFG cylinder and NACA 4-digit airfoil).<br>"
             "Runs execute in a separate process; the GUI only reads their results."))
 
     def closeEvent(self, ev) -> None:  # noqa: N802 - Qt override
@@ -218,6 +237,7 @@ class MainWindow(QMainWindow):
         self.calib_tab.stop()
         self.robust_tab.stop()
         self.workbench_tab.stop()
+        self.naca_tab.stop_run()
         super().closeEvent(ev)
 
 
