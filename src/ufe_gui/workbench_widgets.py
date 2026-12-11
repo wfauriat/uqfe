@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import sys
+import traceback
+
 import numpy as np
 from contourpy import contour_generator
 from matplotlib import colormaps
@@ -29,7 +32,56 @@ def _colour(values: np.ndarray, lo: float, hi: float, lut: np.ndarray, backgroun
     return QImage(argb.data, w, h, 4 * w, QImage.Format.Format_RGB32).copy()
 
 
-class FieldCanvas(QWidget):
+class _SafeWidget(QWidget):
+    """Widget whose ``QPainter`` is always ended and whose paint errors are reported once, not propagated.
+
+    An exception escaping ``paintEvent`` keeps the painter alive through the stored traceback: Qt then prints
+    "endPaint() called with active painter" and every later paint of the widget fails. Subclasses implement
+    :meth:`_paint`; ``failed`` carries one message per distinct error (the tab sends it to the log).
+    """
+
+    failed = Signal(str)
+    _last_error = ""
+
+    def paintEvent(self, _ev) -> None:  # noqa: N802 - Qt override
+        p = QPainter(self)
+        try:
+            self._paint(p)
+        except Exception as exc:  # noqa: BLE001 - a bad frame must not take the application down
+            self._paint_failed(p, exc)
+        finally:
+            p.end()
+
+    def _paint(self, p: QPainter) -> None:
+        raise NotImplementedError
+
+    def _paint_failed(self, p: QPainter, exc: Exception) -> None:
+        msg = f"{type(exc).__name__}: {exc}"
+        if msg != self._last_error:
+            self._last_error = msg
+            traceback.print_exc(file=sys.stderr)
+            self.failed.emit(f"{type(self).__name__} cannot draw ({msg})")
+        try:
+            c = plot_colors()
+            p.fillRect(self.rect(), QColor(c["fig"]))
+            p.setPen(QColor(c["bad"]))
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "cannot draw this view (see log)")
+        except Exception:  # noqa: BLE001 - nothing more can be done for this frame
+            pass
+
+
+def _check_mesh(points: np.ndarray, cells: np.ndarray, values: np.ndarray) -> None:
+    """``rasterize`` is compiled without bounds checks: refuse inputs that do not describe one mesh."""
+    n = len(points)
+    if points.ndim != 2 or points.shape[1] < 2 or n == 0 or not np.all(np.isfinite(points[:, :2])):
+        raise ValueError("mesh points are empty or not finite")
+    if values.shape != (n,):
+        raise ValueError(f"field has shape {values.shape} but the mesh has {n} points")
+    if cells.ndim != 2 or cells.shape[1] < 3 or cells.size == 0 or cells.min() < 0 or cells.max() >= n:
+        raise ValueError("cells refer to points outside this mesh (field and mesh are from different campaigns)")
+
+
+class FieldCanvas(_SafeWidget):
     """Nodal field on a triangulation, with title, colour bar and a value read-out under the mouse."""
 
     _TOP, _BOTTOM = 18, 34
@@ -53,17 +105,19 @@ class FieldCanvas(QWidget):
         self._data, self._buffer, self.message = None, None, message
         self.update()
 
-    def paintEvent(self, _ev) -> None:  # noqa: N802 - Qt override
+    def _paint(self, p: QPainter) -> None:
         c = plot_colors()
-        p = QPainter(self)
         p.fillRect(self.rect(), QColor(c["fig"]))
         p.setPen(QColor(c["fg"]))
         if self._data is None:
             p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.message)
             return
         points, cells, values, lo, hi, cmap, title = self._data
+        _check_mesh(points, cells, values)
         x0, y0 = points.min(axis=0)
         x1, y1 = points.max(axis=0)
+        if x1 <= x0 or y1 <= y0:
+            raise ValueError("mesh has zero extent")
         avail_h = self.height() - self._TOP - self._BOTTOM
         scale = min(self.width() / (x1 - x0), avail_h / (y1 - y0))
         w, h = max(int((x1 - x0) * scale), 2), max(int((y1 - y0) * scale), 2)
@@ -102,7 +156,7 @@ class FieldCanvas(QWidget):
             QToolTip.hideText()
 
 
-class DesignMap(QWidget):
+class DesignMap(_SafeWidget):
     """Two-parameter plane: predicted QoI as background, campaign runs, current and pinned points.
 
     A click on a run emits ``run_picked``; a click or drag elsewhere emits ``point_moved`` (unit plane coords).
@@ -143,9 +197,8 @@ class DesignMap(QWidget):
         r = self._plot_rect()
         return QPointF(r.left() + x * r.width(), r.bottom() - y * r.height())
 
-    def paintEvent(self, _ev) -> None:  # noqa: N802 - Qt override
+    def _paint(self, p: QPainter) -> None:
         c = plot_colors()
-        p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         r = self._plot_rect()

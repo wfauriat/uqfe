@@ -59,6 +59,7 @@ class WorkbenchTab(QWidget):
         self.nearest_row: int | None = None
         self._frames: dict = {}
         self._phase = 0.0
+        self._populating = False      # True while a new bench replaces the old state: no update may run on a mix
 
         # ---- left: data source, design point, QoIs, map -------------------------------------------------------
         self.store_combo = QComboBox()
@@ -143,6 +144,7 @@ class WorkbenchTab(QWidget):
         self.map_y = QComboBox()
         self.map_qoi = QComboBox()
         self.map = DesignMap()
+        self.map.failed.connect(self.log)
         self.map.setToolTip("black: training run · grey: left out of this regime · red: failed run (in an unsteady "
                             "campaign, no shedding) · orange dashes: onset of shedding · red cross: current design")
         g_map = QGroupBox("Design map (click a run, drag to move)")
@@ -178,6 +180,8 @@ class WorkbenchTab(QWidget):
         self.field_lbl.setWordWrap(True)
         self.canvas = FieldCanvas()
         self.run_canvas = FieldCanvas()
+        for widget in (self.canvas, self.run_canvas):
+            widget.failed.connect(self.log)
         right = QWidget()
         rl = QVBoxLayout(right)
         row = QHBoxLayout()
@@ -457,25 +461,37 @@ class WorkbenchTab(QWidget):
         self._ready(base, f"pair, {counts} runs", [m for k in ctx.keys for m in fits[ctx.member[k]].skipped])
 
     def _ready(self, bench: bw.Workbench, summary: str, skipped: list[str]) -> None:
-        self.bench = b = bench
-        self.pinned = self.pinned_regime = None
-        for s in skipped:
-            self.log.emit(f"workbench: skipped {s}")
-        self.strip.set_fraction(1.0)
-        self.strip.set_status("READY", "ok", summary + (f", {len(skipped)} skipped (see log)" if skipped else ""))
-        for w in (self.map_x, self.map_y):
-            w.blockSignals(True)
-            w.clear()
-            w.addItems(list(b.space.names))
-        self.map_y.setCurrentIndex(min(1, len(b.space.names) - 1))
-        for w in (self.map_x, self.map_y):
-            w.blockSignals(False)
-        self.field_combo.clear()
-        self.map_qoi.clear()
-        self.sliders.set_params([(p.name, lo, hi, 0.5 * (lo + hi), p.unit)
-                                 for p, (lo, hi) in zip(b.space.params, b.bounds, strict=True)])
-        self._set_enabled(True)
-        self._activate(b)
+        """Show a freshly fitted bench.
+
+        The sliders, combos and frames of the previous campaign are replaced with every update suppressed, then the
+        point is evaluated once: otherwise the signals of the half-rebuilt widgets would evaluate the new surrogates
+        at the old sliders (a different number of parameters after a new campaign) and draw stale frames.
+        """
+        self._populating = True
+        try:
+            self.bench = b = bench
+            self.pinned = self.pinned_regime = None
+            self._frames = {}
+            self._anim.stop()
+            for s_ in skipped:
+                self.log.emit(f"workbench: skipped {s_}")
+            self.strip.set_fraction(1.0)
+            self.strip.set_status("READY", "ok",
+                                  summary + (f", {len(skipped)} skipped (see log)" if skipped else ""))
+            self.sliders.set_params([(p.name, lo, hi, 0.5 * (lo + hi), p.unit)
+                                     for p, (lo, hi) in zip(b.space.params, b.bounds, strict=True)])
+            for w in (self.map_x, self.map_y, self.field_combo, self.map_qoi):
+                w.blockSignals(True)
+                w.clear()
+            for w in (self.map_x, self.map_y):
+                w.addItems(list(b.space.names))
+            self.map_y.setCurrentIndex(min(1, len(b.space.names) - 1))
+            for w in (self.map_x, self.map_y, self.field_combo, self.map_qoi):
+                w.blockSignals(False)
+            self._set_enabled(True)
+            self._activate(b)
+        finally:
+            self._populating = False
         self.update_point()
 
     def _activate(self, bench: bw.Workbench) -> None:
@@ -569,7 +585,7 @@ class WorkbenchTab(QWidget):
         return self.benches.get(self.pinned_regime, self.bench)
 
     def update_point(self) -> None:
-        if self.bench is None:
+        if self.bench is None or self._populating or len(self.theta()) != len(self.bench.bounds):
             return
         if self.classifier is not None:
             self._update_regime()
@@ -612,7 +628,7 @@ class WorkbenchTab(QWidget):
 
     def _update_map(self) -> None:
         b = self.bench
-        if b is None:
+        if b is None or self._populating or len(self.theta()) != len(b.bounds):
             return
         ix, iy, name = self.map_x.currentIndex(), self.map_y.currentIndex(), self.map_qoi.currentText()
 
@@ -633,9 +649,11 @@ class WorkbenchTab(QWidget):
     # -- fields -------------------------------------------------------------------------------------------------
     def _update_fields(self) -> None:
         b = self.bench
-        if b is None or not b.views:
+        if b is None or self._populating or not b.views:
             return
-        view = b.views[self.field_combo.currentText()]
+        view = b.views.get(self.field_combo.currentText())
+        if view is None:
+            return
         theta, row = self.theta(), self.nearest_row
         points, warning = b.mesh_points(theta)
         mean, std = b.predict_field(view, theta)
@@ -662,7 +680,8 @@ class WorkbenchTab(QWidget):
                 a = float(np.percentile(np.abs(data), 99.5)) or 1.0
                 lo, hi, cmap, title = -a, a, "RdBu_r", f"{view.label}: {mode}"
                 note = "difference taken node by node on the morphed mesh (same material point, not same x, y)"
-        self._frames = {"main": (points, data, lo, hi, cmap, title), "run": None, "animated": view.animated}
+        self._frames = {"main": (points, data, lo, hi, cmap, title), "run": None, "animated": view.animated,
+                        "cells": b.cells}          # the mesh these frames were made on, not whatever bench is now
         self.run_canvas.setVisible(self.run_chk.isChecked())
         if self.run_chk.isChecked() and row is not None:
             self._frames["run"] = (b.mesh_points(b.ds.theta[row])[0], b.run_field(view, row), view.lo, view.hi,
@@ -688,7 +707,7 @@ class WorkbenchTab(QWidget):
                 k, w = int(s) % nt, s - int(s)
                 data = (1.0 - w) * data[k] + w * data[(k + 1) % nt]
                 title = f"{title}, phase {self._phase:.2f}"
-            canvas.set_field(points, self.bench.cells, data, lo, hi, cmap, title)
+            canvas.set_field(points, self._frames["cells"], data, lo, hi, cmap, title)
 
     def _sync_animation(self) -> None:
         on = bool(self._frames.get("animated")) and self.play_btn.isChecked() and self.isVisible()
