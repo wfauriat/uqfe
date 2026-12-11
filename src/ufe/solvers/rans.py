@@ -140,6 +140,7 @@ class SteadyRANS:
         *,
         x0: np.ndarray | None = None,
         nt0: np.ndarray | None = None,
+        f=None,
         tol: float = 1e-8,
         maxit: int = 80,
         relax_u: float = 0.8,
@@ -150,7 +151,7 @@ class SteadyRANS:
         ns, sa = self.ns, self.sa
         ns.set_nu(nu)
         ub = ns.bc_values()
-        b = np.zeros(ns.N)
+        b = ns._rhs(f)
         F_ns = ns.free
         vb = self.sa_bc_values(nu=nu, chi_inf=chi_inf)
 
@@ -251,6 +252,7 @@ class SteadyRANS:
         self,
         *,
         chi_inf: float = 3.0,
+        f=None,
         tol: float = 1e-8,
         maxit: int = 80,
         relax_u: float = 0.8,
@@ -261,7 +263,7 @@ class SteadyRANS:
         nu_target = self.ns.nu
         try:
             return self._solve_at_nu(
-                nu_target, chi_inf, tol=tol, maxit=maxit, relax_u=relax_u, ptc_dtau0=ptc_dtau0
+                nu_target, chi_inf, f=f, tol=tol, maxit=maxit, relax_u=relax_u, ptc_dtau0=ptc_dtau0
             )
         except SolverFailure:
             if continuation_nu0 is None or continuation_nu0 <= nu_target * 1.05:
@@ -269,7 +271,9 @@ class SteadyRANS:
 
         # Natural-parameter continuation in nu from continuation_nu0 down to nu_target
         nu_cur = float(continuation_nu0)
-        res = self._solve_at_nu(nu_cur, chi_inf, tol=max(tol, 1e-6), maxit=maxit, relax_u=relax_u, ptc_dtau0=ptc_dtau0)
+        res = self._solve_at_nu(
+            nu_cur, chi_inf, f=f, tol=max(tol, 1e-6), maxit=maxit, relax_u=relax_u, ptc_dtau0=ptc_dtau0
+        )
         ratio = 0.5
         total_its = res.iterations
         halvings = 0
@@ -278,7 +282,7 @@ class SteadyRANS:
             step_tol = tol if nu_next <= nu_target * (1.0 + 1e-12) else max(tol, 1e-6)
             try:
                 res = self._solve_at_nu(
-                    nu_next, chi_inf, x0=res.x, nt0=res.nt, tol=step_tol,
+                    nu_next, chi_inf, x0=res.x, nt0=res.nt, f=f, tol=step_tol,
                     maxit=maxit, relax_u=relax_u, ptc_dtau0=ptc_dtau0,
                 )
                 total_its += res.iterations
