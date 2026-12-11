@@ -36,7 +36,7 @@ __all__ = ["DEFAULT_QUANTITY_MAP", "K_MIN", "MANIFEST", "P_MIN", "POOL_FILE", "P
            "PoolDesign", "PoolPlan", "adopt_pair", "build_pair_payload", "check_members", "check_name", "check_onset",
            "ensure_pair", "estimate_pair_cost", "list_pairs", "load_pair", "load_pool", "make_invariants",
            "pair_default_rows", "pair_model_configs", "pair_summary", "plan_adaptive", "select_adaptive_pool",
-           "set_state", "shed_probability", "store_path", "write_pair"]
+           "set_state", "shed_probability", "store_label", "store_path", "write_pair"]
 
 SCHEMA = "ufe.pair/1"
 MANIFEST = "pair.json"
@@ -610,6 +610,16 @@ class PairJob(ProcessJob):
     def __init__(self, payload: dict[str, Any]) -> None:
         self.pair_dir = str(payload["pair_dir"])
         super().__init__("ufe_gui.backend_pair._run_pair_job", dict(payload))
+
+
+def store_label(path: str) -> str:
+    """``name  [mode]`` of a campaign store, for pickers (the mode comes from its ``gui_study_config``)."""
+    try:
+        cfg = DatasetStore(Path(path)).extra().get("gui_study_config") or {}
+        mode = (cfg.get("model") or {}).get("mode", "?")
+    except Exception:  # noqa: BLE001 - listed anyway, adoption reports the problem
+        mode = "?"
+    return f"{Path(path).name}  [{mode}]"
 
 
 def pair_summary(pair_dir: str | Path) -> dict[str, Any]:

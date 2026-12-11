@@ -50,6 +50,20 @@ class ShedModel(OnsetModel):
         return Result(scalars={"cd_mean": 1.2 + u, "cl_amp": max(u - 0.55 - 0.2 * t, 0.0)})
 
 
+class Onset3(OnsetModel):
+    """3-D toy (Ubar, nu, tilt): the onset line only involves Ubar and tilt."""
+
+    def evaluate(self, theta):
+        u, _nu, t = np.asarray(theta, float)
+        return Result(scalars={"lambda1_re": 4.0 * (u - 0.55 - 0.2 * t), "cd": 1.0 + u})
+
+
+class Shed3(ShedModel):
+    def evaluate(self, theta):
+        u, _nu, t = np.asarray(theta, float)
+        return Result(scalars={"cd_mean": 1.2 + u, "cl_amp": max(u - 0.55 - 0.2 * t, 0.0)})
+
+
 def _run(model, path, n=32, design=None, seed=0):
     Study(model, design or Sobol(seed=0), str(path), seed=seed).run(SerialExecutor(), n=n)
     return DatasetStore(path)

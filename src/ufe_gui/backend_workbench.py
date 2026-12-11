@@ -21,13 +21,14 @@ from uqkit.core import Dataset, DatasetStore
 
 from ufe.cases.cylinder_channel import make_mesh_with_quality
 from ufe_gui import backend_analysis as ba
+from ufe_gui import backend_pair as bp
 from ufe_gui import backend_study as bs
 from ufe_gui.backend import ProcessJob
 
-__all__ = ["COUNTERPARTS", "FieldViewSpec", "FitWorkbenchJob", "MemberFits", "PairFits", "RegimeClassifier",
-           "Workbench", "WorkbenchFits", "compatible_partners", "counterpart", "fit_members", "fit_pair",
-           "fit_workbench", "list_stores",
-           "rasterize", "regime_mask", "share_colour_limits", "study_context"]
+__all__ = ["COUNTERPARTS", "FieldViewSpec", "FitWorkbenchJob", "MemberFits", "PairContext", "PairFits",
+           "PairInputs", "RegimeClassifier", "Workbench", "WorkbenchFits", "compatible_partners", "counterpart",
+           "fit_members", "fit_pair", "fit_workbench", "legacy_inputs", "list_stores", "load_pair_inputs",
+           "rasterize", "regime_mask", "share_all_colour_limits", "share_colour_limits", "study_context"]
 
 # steady name <-> unsteady (time-mean) name of the same physical quantity
 COUNTERPARTS = (("cd", "cd_mean"), ("cl", "cl_mean"), ("dp", "dp_mean"), ("|vel|", "|vel_mean|"),
@@ -140,6 +141,85 @@ def fit_workbench(ds: Dataset, model_cfg: dict[str, Any] | None, rank: int = 10,
         except Exception as e:  # noqa: BLE001 - reported to the user, the other outputs stay usable
             out.skipped.append(f"{name}: {e}")
     return out
+
+
+@dataclass
+class PairContext:
+    """How the regimes of a pair map onto surrogate sets in the Workbench.
+
+    A *key* names a regime in the UI and in ``Workbench`` look-ups: the member's mode (``steady`` / ``unsteady``) when
+    the modes of the members are all different, else the member id.  ``keys[0]`` is the base member's regime.
+    """
+
+    keys: list[str]
+    member: dict[str, str]          # key -> member id
+    modes: dict[str, str]           # member id -> mode
+    base: str                       # member id that carries the classifier
+    positive: str                   # key chosen where the classifier predicts shedding (lambda1_re > 0)
+    scalar: str = "lambda1_re"
+
+    @property
+    def base_key(self) -> str:
+        return self.keys[0]
+
+    @classmethod
+    def from_spec(cls, spec: bp.PairSpec) -> PairContext:
+        modes = {m.id: m.mode for m in spec.members}
+        unique = len(set(modes.values())) == len(modes)
+        key = {mid: (modes[mid] if unique else mid) for mid in modes}
+        order = [spec.base.id] + [m.id for m in spec.members if m.id != spec.base.id]
+        label = spec.classifier.get("positive_means", "shed")
+        if label not in spec.regimes:
+            raise bp.PairError(f"classifier positive_means {label!r} is not one of the regimes {list(spec.regimes)}")
+        return cls(keys=[key[m] for m in order], member={key[m]: m for m in order}, modes=modes, base=spec.base.id,
+                   positive=key[spec.regimes[label]], scalar=spec.classifier["scalar"])
+
+    @classmethod
+    def legacy(cls) -> PairContext:
+        """Two stores paired by :func:`compatible_partners`: member ids are the modes."""
+        return cls(keys=["steady", "unsteady"], member={"steady": "steady", "unsteady": "unsteady"},
+                   modes={"steady": "steady", "unsteady": "unsteady"}, base="steady", positive="unsteady")
+
+
+@dataclass
+class PairInputs:
+    """Everything the Workbench needs to fit and show a pair (datasets by member id)."""
+
+    ctx: PairContext
+    datasets: dict[str, Dataset]
+    model_cfgs: dict[str, dict | None]
+    fixed: dict[str, float]
+    spec: bp.PairSpec | None = None
+
+
+def load_pair_inputs(pair_dir: str) -> PairInputs:
+    """Datasets and model configs of every member of a ``pair.json`` pair.
+
+    Raises ``ValueError`` (message for the user) when an invariant is broken or a member has no runs yet.
+    """
+    spec = bp.load_pair(pair_dir)
+    check = bp.check_members(pair_dir, spec)
+    if not check.ok:
+        raise ValueError("; ".join(check.errors))
+    data, cfgs = {}, {}
+    for m in spec.members:
+        path = bp.store_path(pair_dir, m)
+        store = DatasetStore(path)
+        if not store.exists() or store.n_rows == 0:
+            raise ValueError(f"member {m.id!r} has no runs yet: run or resume the pair in tab 3 first")
+        data[m.id], _ = bs.load_store(str(path))
+        cfgs[m.id] = study_context(str(path), None)[0]
+    return PairInputs(PairContext.from_spec(spec), data, cfgs, dict(spec.invariants["fixed"]), spec)
+
+
+def legacy_inputs(ds: Dataset, model_cfg: dict | None, fixed: dict, partner_path: str) -> PairInputs:
+    """A loaded campaign plus its :func:`compatible_partners` store, as pair inputs (ids are the modes)."""
+    other, _ = bs.load_store(partner_path)
+    other_cfg = study_context(partner_path, None)[0]
+    data, cfgs = {}, {}
+    for d, cfg in ((ds, model_cfg), (other, other_cfg)):
+        data[cfg["mode"]], cfgs[cfg["mode"]] = d, cfg
+    return PairInputs(PairContext.legacy(), data, cfgs, dict(fixed or {}))
 
 
 @dataclass
@@ -390,6 +470,16 @@ def share_colour_limits(a: Workbench, b: Workbench) -> None:
         lo, hi = min(view.lo, b.views[other].lo), max(view.hi, b.views[other].hi)
         a.views[name] = replace(view, lo=lo, hi=hi)
         b.views[other] = replace(b.views[other], lo=lo, hi=hi)
+
+
+def share_all_colour_limits(benches: dict, keys: list[str]) -> None:
+    """Common colour scales for the base regime (``keys[0]``) and every other one.
+
+    Two passes: with three or more regimes the first partner only sees the union once the last one is merged.
+    """
+    for _ in range(2):
+        for k in keys[1:]:
+            share_colour_limits(benches[keys[0]], benches[k])
 
 
 @njit(cache=True)

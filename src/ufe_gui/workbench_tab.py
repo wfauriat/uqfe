@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import math
 import os
+from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QCheckBox,
     QComboBox,
     QGroupBox,
@@ -48,7 +50,10 @@ class WorkbenchTab(QWidget):
         self.job: bw.FitWorkbenchJob | None = None
         self.pinned: np.ndarray | None = None
         self.pinned_regime: str | None = None
-        self.benches: dict[str, bw.Workbench] = {}     # filled for a regime pair only
+        self.benches: dict[str, bw.Workbench] = {}     # regime key -> surrogate set, filled for a regime pair only
+        self.ctx: bw.PairContext | None = None
+        self._inputs: bw.PairInputs | None = None
+        self._want_pair: str | None = None
         self.classifier: bw.RegimeClassifier | None = None
         self.regime: str | None = None
         self.nearest_row: int | None = None
@@ -66,8 +71,9 @@ class WorkbenchTab(QWidget):
         self.pair_combo = QComboBox()
         self.pair_combo.setMinimumContentsLength(18)
         self.pair_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.pair_combo.setToolTip("Campaign of the other regime over the same parameter box. The steady one needs "
-                                   "'stability eigvals' >= 1 in tab 3.")
+        self.pair_combo.setToolTip("A regime pair made in tab 3 (members share one box), or a store of the other mode "
+                                   "over the same parameter box and fixed values. The steady one needs 'stability "
+                                   "eigvals' >= 1.")
         self.rank_spin = QSpinBox()
         self.rank_spin.setRange(1, 64)
         self.rank_spin.setValue(10)
@@ -116,18 +122,17 @@ class WorkbenchTab(QWidget):
             pt.addLayout(row)
         pt.addWidget(self.info_lbl)
 
-        self.regime_btns = {k: QRadioButton(k) for k in ("auto", "steady", "unsteady")}
-        self.regime_btns["auto"].setChecked(True)
+        self.regime_btns: dict[str, QRadioButton] = {}
         self.regime_lbl = QLabel()
         self.regime_lbl.setWordWrap(True)
         self.regime_box = QGroupBox("Regime")
         gl = QVBoxLayout(self.regime_box)
-        row = QHBoxLayout()
-        for btn in self.regime_btns.values():
-            row.addWidget(btn)
-        gl.addLayout(row)
+        self._regime_row = QHBoxLayout()
+        self._regime_group = QButtonGroup(self)
+        gl.addLayout(self._regime_row)
         gl.addWidget(self.regime_lbl)
         self.regime_box.setVisible(False)
+        self._set_regime_buttons(["steady", "unsteady"])
 
         self.qoi_table = ResultTable(["QoI", "prediction", "± 2σ", "Δ pinned", "nearest run", "CV Q²"])
         self.qoi_table.setMinimumHeight(170)
@@ -214,8 +219,6 @@ class WorkbenchTab(QWidget):
 
         self.refresh_btn.clicked.connect(self.refresh_stores)
         self.open_btn.clicked.connect(self._open_store)
-        for btn in self.regime_btns.values():
-            btn.toggled.connect(lambda on: on and self.update_point())
         self.pair_combo.currentIndexChanged.connect(lambda _: self._on_pair_changed())
         self.strip.start_btn.clicked.connect(self.build)
         self.strip.stop_btn.clicked.connect(self.stop)
@@ -243,10 +246,22 @@ class WorkbenchTab(QWidget):
         self.store_combo.clear()
         for path in bw.list_stores():
             self.store_combo.addItem(os.path.basename(path), path)
+        for path in bw.bp.list_pairs():
+            self.store_combo.addItem(f"⇄ {os.path.basename(path)} (pair)", {"pair": path})
         self.open_btn.setEnabled(self.store_combo.count() > 0)
 
     def _open_store(self) -> None:
-        self.state.request_store(self.store_combo.currentData())
+        """Open a store, or a pair: its steady store is loaded in the app and the pair is selected for pairing."""
+        data = self.store_combo.currentData()
+        if isinstance(data, dict):
+            try:
+                spec = bw.bp.load_pair(data["pair"])
+            except bw.bp.PairError as e:
+                self.strip.set_status("FAILED", "bad", str(e))
+                return
+            self._want_pair = data["pair"]
+            data = str(bw.bp.store_path(data["pair"], spec.base))
+        self.state.request_store(data)
 
     def _on_dataset_changed(self, ds) -> None:
         self._reset()
@@ -256,7 +271,8 @@ class WorkbenchTab(QWidget):
         if ds is None:
             self.ds_lbl.setText("no campaign loaded: open a store here, or run / open one in tab 3")
             return
-        name = os.path.basename(str(self.state.store_path or "")) or "in memory"
+        sp = Path(str(self.state.store_path or ""))
+        name = (f"{sp.parent.parent.name}/{sp.name}" if sp.parent.name == "members" else sp.name) or "in memory"
         k = self.store_combo.findText(name)
         if k < 0:
             self.refresh_stores()
@@ -271,8 +287,9 @@ class WorkbenchTab(QWidget):
     def _reset(self) -> None:
         """Drop the surrogates and blank every view."""
         self.stop()
-        self.bench = self.classifier = self.regime = None
+        self.bench = self.classifier = self.regime = self.ctx = None
         self.benches = {}
+        self._inputs = None
         self.pinned = self.pinned_regime = self.nearest_row = None
         self._frames = {}
         self._anim.stop()
@@ -289,11 +306,51 @@ class WorkbenchTab(QWidget):
     def _fill_pairs(self) -> None:
         self.pair_combo.blockSignals(True)
         self.pair_combo.clear()
-        partners = bw.compatible_partners(self.state.store_path) if self.state.dataset is not None else []
+        pairs, partners = [], []
+        if self.state.dataset is not None:
+            pairs = [p for p in bw.bp.list_pairs() if self._pair_has_store(p, self.state.store_path)]
+            partners = bw.compatible_partners(self.state.store_path)
+        for path in pairs:
+            self.pair_combo.addItem(f"⇄ {os.path.basename(path)}", {"kind": "pair", "path": path})
         for path in partners:
-            self.pair_combo.addItem(os.path.basename(path), path)
-        self.pair_combo.addItem("(none: single regime)" if partners else "(no compatible store)", None)
+            self.pair_combo.addItem(os.path.basename(path), {"kind": "store", "path": path})
+        self.pair_combo.addItem("(none: single regime)" if pairs or partners else "(no compatible store)", None)
+        if self._want_pair is not None:
+            k = next((i for i in range(self.pair_combo.count())
+                      if (self.pair_combo.itemData(i) or {}).get("path") == self._want_pair), -1)
+            if k >= 0:
+                self.pair_combo.setCurrentIndex(k)
+            self._want_pair = None
         self.pair_combo.blockSignals(False)
+
+    @staticmethod
+    def _pair_has_store(pair_dir: str, store: str | None) -> bool:
+        if not store:
+            return False
+        try:
+            spec = bw.bp.load_pair(pair_dir)
+        except bw.bp.PairError:
+            return False
+        me = Path(store).resolve()
+        return any(bw.bp.store_path(pair_dir, m).resolve() == me for m in spec.members)
+
+    def _set_regime_buttons(self, keys: list[str]) -> None:
+        """Radio buttons ``auto`` plus one per regime key (the members of the pair).
+
+        Exclusivity comes from an explicit ``QButtonGroup`` and old buttons are detached at once: sibling widgets
+        awaiting ``deleteLater`` would otherwise stay in Qt's automatic exclusive group.
+        """
+        for btn in self.regime_btns.values():
+            self._regime_group.removeButton(btn)
+            self._regime_row.removeWidget(btn)
+            btn.setParent(None)
+            btn.deleteLater()
+        self.regime_btns = {k: QRadioButton(k) for k in ("auto", *keys)}
+        for btn in self.regime_btns.values():
+            self._regime_group.addButton(btn)
+            self._regime_row.addWidget(btn)
+            btn.toggled.connect(lambda on: on and self.classifier is not None and self.update_point())
+        self.regime_btns["auto"].setChecked(True)
 
     def _on_pair_changed(self) -> None:
         if self.bench is not None or self.running:
@@ -316,20 +373,21 @@ class WorkbenchTab(QWidget):
         if ds is None or self.running or int(ds.valid().sum()) < 4:
             return False
         self._context = bw.study_context(self.state.store_path, self.state.model_config)
-        partner = self.pair_combo.currentData()
+        sel = self.pair_combo.currentData()
         self._job_ds = ds
-        self._job_pair = None
-        if partner:
+        self._inputs = None
+        if sel:
             try:
-                other, _ = bw.bs.load_store(partner)
+                if sel["kind"] == "pair":
+                    self._inputs = bw.load_pair_inputs(sel["path"])
+                else:
+                    self._inputs = bw.legacy_inputs(ds, self._context[0], self._context[1], sel["path"])
             except Exception as e:  # noqa: BLE001 - shown to the user
                 self.strip.set_status("FAILED", "bad", str(e))
                 return False
-            data, cfgs = {}, {}
-            for d, cfg in ((ds, self._context[0]), (other, bw.study_context(partner, None)[0])):
-                data[cfg["mode"]], cfgs[cfg["mode"]] = d, cfg
-            self._job_pair = (data, cfgs, self._context[1])
-            self.job = bw.FitWorkbenchJob.pair(data["steady"], data["unsteady"], cfgs, self.rank_spin.value())
+            i = self._inputs
+            self.job = bw.FitWorkbenchJob.members(i.datasets, i.ctx.modes, i.model_cfgs, i.ctx.base,
+                                                  self.rank_spin.value(), i.ctx.scalar)
         else:
             self.job = bw.FitWorkbenchJob(ds, self._context[0], self.rank_spin.value())
         self.job.start()
@@ -364,8 +422,9 @@ class WorkbenchTab(QWidget):
             self.log.emit(f"workbench fit {job.state}:\n{job.error}")
             return
         try:
-            if self._job_pair:
-                self.set_pair(job.result, *self._job_pair)
+            if self._inputs is not None:
+                i = self._inputs
+                self.set_pair(job.result, i.datasets, i.model_cfgs, i.fixed, i.ctx)
             else:
                 self.set_fits(self._job_ds, job.result, *self._context)
         except Exception as e:  # noqa: BLE001 - shown to the user
@@ -374,22 +433,28 @@ class WorkbenchTab(QWidget):
 
     def set_fits(self, ds, fits: bw.WorkbenchFits, model_cfg=None, fixed=None) -> None:
         bench = bw.Workbench(ds, fits, model_cfg, fixed)
-        self.benches, self.classifier, self.regime = {}, None, None
+        self.benches, self.classifier, self.regime, self.ctx = {}, None, None, None
         self.regime_box.setVisible(False)
         self._ready(bench, f"{len(fits.scalars)} scalars, {len(fits.fields)} fields", fits.skipped)
 
-    def set_pair(self, pair: bw.PairFits, data: dict, cfgs: dict, fixed=None) -> None:
-        self.benches = {mode: bw.Workbench(data[mode], getattr(pair, mode), cfgs[mode], fixed,
-                                           mask=bw.regime_mask(data[mode], mode))
-                        for mode in ("steady", "unsteady")}
-        bw.share_colour_limits(self.benches["steady"], self.benches["unsteady"])
-        self.classifier = bw.RegimeClassifier(pair.classifier, self.benches["steady"])
-        self.regime = "steady"
-        self.regime_btns["auto"].setChecked(True)
+    def set_pair(self, pair: bw.PairFits | bw.MemberFits, data: dict, cfgs: dict, fixed=None,
+                 ctx: bw.PairContext | None = None) -> None:
+        """Show a regime pair: ``data`` / ``cfgs`` by member id; ``PairFits`` means the steady / unsteady ids."""
+        ctx = ctx or bw.PairContext.legacy()
+        fits = ({"steady": pair.steady, "unsteady": pair.unsteady} if isinstance(pair, bw.PairFits)
+                else pair.members)
+        self.ctx = ctx
+        self.benches = {k: bw.Workbench(data[ctx.member[k]], fits[ctx.member[k]], cfgs[ctx.member[k]], fixed,
+                                        mask=bw.regime_mask(data[ctx.member[k]], ctx.modes[ctx.member[k]]))
+                        for k in ctx.keys}
+        base = self.benches[ctx.base_key]
+        bw.share_all_colour_limits(self.benches, ctx.keys)
+        self.classifier = bw.RegimeClassifier(pair.classifier, base)
+        self.regime = ctx.base_key
+        self._set_regime_buttons(ctx.keys)
         self.regime_box.setVisible(True)
-        counts = " + ".join(str(len(b.rows)) for b in self.benches.values())
-        self._ready(self.benches["steady"], f"pair, {counts} runs",
-                    pair.steady.skipped + pair.unsteady.skipped)
+        counts = " + ".join(str(len(self.benches[k].rows)) for k in ctx.keys)
+        self._ready(base, f"pair, {counts} runs", [m for k in ctx.keys for m in fits[ctx.member[k]].skipped])
 
     def _ready(self, bench: bw.Workbench, summary: str, skipped: list[str]) -> None:
         self.bench = b = bench
@@ -439,15 +504,15 @@ class WorkbenchTab(QWidget):
     def _update_regime(self) -> None:
         """Classify the design point and switch surrogate set (pair mode only)."""
         mu, sd, prob = self.classifier.predict(self.theta())
-        predicted = "unsteady" if prob >= 0.5 else "steady"
-        forced = next((k for k in ("steady", "unsteady") if self.regime_btns[k].isChecked()), None)
+        predicted = self.ctx.positive if prob >= 0.5 else self.ctx.base_key
+        forced = next((k for k in self.ctx.keys if self.regime_btns[k].isChecked()), None)
         regime = forced or predicted
         if regime != self.regime or self.bench is not self.benches[regime]:
             self.regime = regime
             self._activate(self.benches[regime])
         c = plot_colors()
         rec = self.classifier.critical_re(self.theta())
-        lines = [f"<b>{regime.upper()}</b>{' (forced)' if forced else ''} · P(unsteady) = {prob:.2f}",
+        lines = [f"<b>{regime.upper()}</b>{' (forced)' if forced else ''} · P({self.ctx.positive}) = {prob:.2f}",
                  "no onset in the Ubar range" if rec is None else
                  f"critical Re at this design ≈ {rec:.1f} (Re − Re_c = {self.bench.reynolds(self.theta()) - rec:+.1f})",
                  f"λ₁ = {mu:.2f} ± {2 * sd:.2f} (2σ), classifier CV Q² {self.classifier.q2:.3f}"]

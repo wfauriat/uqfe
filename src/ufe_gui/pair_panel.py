@@ -7,7 +7,6 @@ three phases, summarises existing pairs and adopts two existing stores as a pair
 from __future__ import annotations
 
 import os
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -28,7 +27,6 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from uqkit.core import DatasetStore
 
 from ufe_gui import backend_pair as bp
 from ufe_gui import backend_study as bs
@@ -41,15 +39,6 @@ __all__ = ["PairPanel"]
 
 _RE_C_DFG = 48.7        # campaign/analysis/REPORT.md: critical Re of the DFG circle (GP; S3 direct 48.68)
 _PHASE_TEXT = {"base": "1/3 steady campaign", "plan": "2/3 choosing unsteady points", "shed": "3/3 unsteady campaign"}
-
-
-def _store_label(path: str) -> str:
-    try:
-        cfg = DatasetStore(Path(path)).extra().get("gui_study_config") or {}
-        mode = (cfg.get("model") or {}).get("mode", "?")
-    except Exception:  # noqa: BLE001 - listed anyway, adoption reports the problem
-        mode = "?"
-    return f"{os.path.basename(path)}  [{mode}]"
 
 
 class PairPanel(QWidget):
@@ -332,7 +321,7 @@ class PairPanel(QWidget):
             kept = combo.currentData()
             combo.clear()
             for s in list_stores():
-                combo.addItem(_store_label(s), s)
+                combo.addItem(bp.store_label(s), s)
             combo.setCurrentIndex(max(combo.findData(kept), 0) if combo.count() else -1)
         self._show_summary()
 

@@ -24,7 +24,7 @@ libfontconfig1 libdbus-1-3`).
 |---|---|
 | **1 Case** | Presets (DFG 2D-1 steady, DFG 2D-2 von Kármán). Mesh level and curved or straight obstacle cells. Geometry: centre, area-equivalent radius, ellipse aspect and angle, channel size. Physics: ν, Ubar, inflow tilt, ramp. Solver: IPCS (dt with a *Suggest* button, T, phase-invariant statistics window, limit-cycle phases, snapshots) or steady Newton (leading eigenvalues, exact sensitivities). Live derived quantities: Re, regime hint, number of steps, run identity (config hash), and a warning when a value leaves the verified range. Mesh preview with morphing quality report (`MESH_FAIL` as data). |
 | **2 Run and fields** | Run and Stop, progress with ETA, live C_D, C_L and Δp history. Summary table and failure status (`CFL_BLOWUP`, `MESH_FAIL`, `NO_CONVERGENCE`, ...). Field viewer: steady \|u\| with streamlines, pressure, vorticity, eigenmodes; unsteady mean/RMS, harmonics, animated limit cycle and raw snapshots. |
-| **3 Campaign** | Configure a `CylinderModel` (steady/unsteady, mesh level, stability eigenvalues, unsteady `T`/`t_avg`/`dt`, scalar/field outputs) or a solver-free test model (`IshigamiModel`, `SyntheticFieldModel`, optionally wrapped in `FlakyModel`). Edit the parameter space in physical units (`Uniform`, `Normal`, `LogNormal`, `TruncNormal`; inactive rows become fixed values), check geometry box corners for `MESH_FAIL` and Hopf-straddling Re ranges, preview designs (`Sobol`, `LatinHypercube`, `Halton`, `MonteCarlo`, `MorrisTrajectories`) with `uqkit.design.describe` metrics, estimate cost (table or nominal pilot run), run a resumable `Study` in a spawned child process with `LocalPoolExecutor`, inspect finished points in a virtual `QTableView` (filter by status, export CSV, import `campaign/design_stability.csv`), and open any row in Tab 1 as a single run. |
+| **3 Campaign** | Configure a `CylinderModel` (steady/unsteady, mesh level, stability eigenvalues, unsteady `T`/`t_avg`/`dt`, scalar/field outputs) or a solver-free test model (`IshigamiModel`, `SyntheticFieldModel`, optionally wrapped in `FlakyModel`). Edit the parameter space in physical units (`Uniform`, `Normal`, `LogNormal`, `TruncNormal`; inactive rows become fixed values), check geometry box corners for `MESH_FAIL` and Hopf-straddling Re ranges, preview designs (`Sobol`, `LatinHypercube`, `Halton`, `MonteCarlo`, `MorrisTrajectories`) with `uqkit.design.describe` metrics, estimate cost (table or nominal pilot run), run a resumable `Study` in a spawned child process with `LocalPoolExecutor`, inspect finished points in a virtual `QTableView` (filter by status, export CSV, import `campaign/design_stability.csv`), and open any row in Tab 1 as a single run. **Regime pair** page: one shared box, a steady campaign with linear stability, then an unsteady campaign only at points the steady one predicts to shed (see below). |
 | **4 Surrogates and sensitivity** | Fit scalar surrogates (`GaussianProcess`, `PolynomialChaos`) with `kfold` or `loo` CV, traffic-light Q² table, parity plot with ±2σ bars by fold, and optional regime splitting (e.g. `stable` vs `unstable`). Interactive 20 Hz **Slice explorer** in physical units with training-band overlay. Fit POD + GP `FieldSurrogate` with cumulative energy curve, W-norm k-fold CV, `error_budget()` (truncation vs regression), and live predicted field + std viewer (with cycle animation). Global sensitivity: GP `sobol` (with bootstrap CIs), analytic `pce_sobol` side-by-side, given-data `hsic`, `morris` (on dataset trajectories or surrogate), and `field_sobol` per-parameter spatial maps + aggregated indices. Reproducible pickle-free JSON save/load that refits and verifies CV metrics (1e-8 relative tolerance). |
 | **5 Calibration** | Bayesian inverse problem on a Tab 4 surrogate (with optional GP predictive variance `sigma²` in the likelihood) or a direct solver / test model (`LinearTestModel`, `IshigamiModel`, `CylinderModel` scalar or P1 field sensors). Split parameters into calibrated vs fixed; supply observed data, CSV, or non-inverse-crime synthetic data (finer mesh / true model, with an explicit orange warning badge when the same surrogate generates and fits data). Run any of 7 `uqkit.calibrate` engines (`tempered_smc`, `adaptive_metropolis`, `ensemble_sampler`, `laplace`, `map_estimate`, `eki`, `es_mda`) in a spawned `ProcessJob`. Inspect posterior summary (mean, std, q05/q50/q95, rank-normalised split R-hat, ESS, truth-in-CI), corner plot, multi-chain trace plots, posterior predictive check, and direct-solver verification at the posterior mean + draws. Save/load `calibration.json` + `posterior.npz`. |
 | **6 Robust optimisation** | Robust design under uncertainty over design variables `x` and uncertain parameters `ξ` (with built-in **U6-I** cylinder preset and solver-free test presets). Configure objective risk (`Mean`, `MeanStd`, `CVaR`, `Quantile`, `ExceedProb`) and chance/risk constraints (`Constraint(output, risk, op, bound)`) via `uqkit.robust.RobustProblem`. Solve with `surrogate_saa` (default on surrogates), `saa_solve`, or `bayes_opt` in a spawned `ProcessJob`. Inspect optimum table, convergence history, 2-D design map (`x₁ × x₂` risk contour + feasible boundary + trajectory), robust vs nominal comparison with out-of-sample `evaluate_risk` MC/solver checks, and push `x*` directly to Tab 1. Save/load `robust.json` + `trace.csv`. |
@@ -104,13 +104,45 @@ Optimisation "by hand": move the design values and watch fields and QoIs respond
   solver field of the nearest successful run; cycle fields are animated. Geometry is drawn on the true morphed mesh.
 * **QoIs and map**: prediction, ±2σ, change from the pinned design, nearest-run value and CV Q²; the 2-D map shades
   one predicted QoI over any two parameters (click a run to jump to it, drag to move the design point).
-* **Regime pair**: choose under *pair with* a campaign of the other mode over the same parameter box, fixed values
-  and mesh level (only compatible stores are listed; the steady one needs "stability eigvals" >= 1 in Tab 3). A GP on
-  `lambda1_re` gives P(unsteady) and the critical Re, switches between the two surrogate sets (auto / forced), and
-  draws the onset line on the design map. The steady set trains on linearly stable points only, the unsteady set on
-  shedding runs with saturated lift (`|cl_growth - 1| <= 0.05`). A warning is shown within 15 % of the critical Re.
-  Matching quantities carry over across the switch
-  (`cd` / `cd_mean`, `|vel|` / `|vel_mean|`, ...).
+* **Regime pair**: choose under *pair with* a pair made in Tab 3 (listed first, marked ⇄), or a store of the other
+  mode over the same parameter box, fixed values and mesh level (the steady one needs "stability eigvals" >= 1). A pair
+  can also be opened directly from the campaign selector (⇄ entries): its steady store is loaded and the pair
+  selected. A GP on `lambda1_re` gives P(unsteady) and the critical Re, switches between the surrogate sets (auto /
+  forced), and draws the onset line on the design map. The steady set trains on linearly stable points only, the
+  unsteady set on shedding runs with saturated lift (`|cl_growth - 1| <= 0.05`). A warning is shown within 15 % of the
+  critical Re. Matching quantities carry over across the switch (`cd` / `cd_mean`, `|vel|` / `|vel_mean|`, ...).
+  Regimes are keyed by the member's mode (`steady` / `unsteady`), or by member id when two members share a mode; with
+  more than two members only the base regime and the "shed" regime are chosen automatically, the others by the radio
+  buttons.
+
+![Workbench on a regime pair](gui/24_workbench_pair.png)
+
+*Toy onset model (solver-free, `tools/gui_screenshots.py --phase pair`): the pictures show the pair machinery, not flow
+results.*
+
+### Regime pairs (Tab 3, page "Regime pair")
+
+A pair is a directory `runs/gui_pairs/<name>/` with `pair.json` and two ordinary campaign stores under `members/`
+(`base`: steady with stability, `shed`: unsteady). One box is shared by both, because the per-mode defaults of
+Tab 3 do not overlap in `Ubar` and could never pair.
+
+1. **Steady campaign** (Sobol, `stability >= 1`) over the shared box.
+2. **Plan**: a GP on `lambda1_re` gives P(shed) at 4096 candidate points; those with P >= `p_min` (default 0.30, so the
+   transition is sampled) are thinned to the requested number by greedy maximin and saved as `pool_U.npy`.
+   The plan is refused when fewer than 8 steady runs lie on either side of onset (box does not straddle it).
+3. **Unsteady campaign** on exactly those points.
+
+Every phase is resumable: Stop keeps the finished runs and running the same set-up again continues. The pool is
+re-planned until the unsteady campaign has its first rows and is then frozen. The panel shows, before launch, the
+Reynolds range of the box and the share of the `Ubar` range above Re 48.7 (DFG circle): the default box is about two
+thirds above onset, so give the steady campaign enough runs (64 by default) to put at least 8 on the stable side.
+*Existing pairs* summarises members, onset check and invariant errors and opens either store; *Adopt* builds a pair
+from two existing stores (same space, fixed values and mesh) and never overwrites an existing pair.
+Stores carry their configuration (`gui_study_config`) from the moment they are created, so an interrupted campaign is
+still recognised.
+
+![Regime pair page](gui/23_pair_panel.png)
+
 * **Known limits**: without a pair there is no switch; sliders stay inside the design ranges; differences are node by
   node on morphed meshes; Tab 1 rounds the values received through *Send to solver*.
 
@@ -129,7 +161,8 @@ src/ufe_gui/
 ├── backend_analysis.py   Qt-free; GP/PCE & FieldSurrogate fits, CV, slices, Sobol/PCE/HSIC/Morris/FieldSobol, JSON I/O
 ├── backend_calib.py      Qt-free; ForwardMap, NoiseModel, 7 inference engines, PPC, solver verify, JSON+NPZ I/O
 ├── backend_robust.py     Qt-free; RobustProblem, risk measures, SAA/surrogate_saa/BO, U6-I preset, verify, JSON+CSV I/O
-├── backend_workbench.py  Qt-free; all-output fits, point prediction, nearest run, numba field rasteriser
+├── backend_workbench.py  Qt-free; all-output fits, point prediction, nearest run, numba field rasteriser, PairContext
+├── backend_pair.py       Qt-free; regime pair manifest and invariants, PoolDesign, onset guard, adaptive plan, PairJob
 ├── state.py              AppState(QObject): session state shared across tabs
 ├── widgets.py            Shared widgets: ProgressStrip, ResultTable, ParamTable, SliderPanel, CornerPlot
 ├── case_tab.py           Tab 1: form <-> RunConfig, mesh preview in QThread
@@ -138,7 +171,8 @@ src/ufe_gui/
 ├── surrogate_tab.py      Tab 4: surrogates, CV parity, slice explorer, FieldMapPanel, sensitivity
 ├── calib_tab.py          Tab 5: Bayesian calibration, corner/trace/PPC plots, direct-solver verification
 ├── robust_tab.py         Tab 6: robust optimisation, 2-D design map, convergence, robust-vs-nominal verify
-├── workbench_tab.py      Tab 7: sliders, predicted vs nearest-run fields, QoI table, design map
+├── pair_panel.py         Tab 3 page "Regime pair": create, run, inspect and adopt pairs
+├── workbench_tab.py      Tab 7: sliders, predicted vs nearest-run fields, QoI table, design map, regime switch
 ├── workbench_widgets.py  Painted FieldCanvas and DesignMap
 ├── canvas.py             Matplotlib canvas + toolbar following the theme
 ├── theme.py              Light / dark Fusion palettes (auto-detected)

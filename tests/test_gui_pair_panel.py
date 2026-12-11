@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import os
 
-import numpy as np
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -22,9 +21,11 @@ except ImportError as e:
 
 pytestmark = pytest.mark.filterwarnings("ignore:Enum value:DeprecationWarning")
 
-from uqkit.core import DatasetStore, Result  # noqa: E402
+from uqkit.core import DatasetStore  # noqa: E402
 
-from test_pair_backend import OnsetModel, ShedModel, _record, _run  # noqa: E402
+from test_pair_backend import Onset3 as _Onset3  # noqa: E402
+from test_pair_backend import Shed3 as _Shed3  # noqa: E402
+from test_pair_backend import _record, _run  # noqa: E402
 from ufe_gui import backend_pair as bp  # noqa: E402
 from ufe_gui import backend_study as bs  # noqa: E402
 from ufe_gui import pair_panel as pp  # noqa: E402
@@ -38,20 +39,6 @@ def app():
     a = QApplication.instance() or QApplication([])
     apply_theme(a, "light")
     return a
-
-
-class _Onset3(OnsetModel):
-    """3-D toy (Ubar, nu, tilt): the onset line only involves Ubar and tilt."""
-
-    def evaluate(self, theta):
-        u, _nu, t = np.asarray(theta, float)
-        return Result(scalars={"lambda1_re": 4.0 * (u - 0.55 - 0.2 * t), "cd": 1.0 + u})
-
-
-class _Shed3(ShedModel):
-    def evaluate(self, theta):
-        u, _nu, t = np.asarray(theta, float)
-        return Result(scalars={"cd_mean": 1.2 + u, "cl_amp": max(u - 0.55 - 0.2 * t, 0.0)})
 
 
 class _InProcessJob:

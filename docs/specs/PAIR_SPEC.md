@@ -94,8 +94,13 @@ Pre-flight cost shown before launch reuses `estimate_cost` for both members and 
   job resumes from the stored runs. "Existing pairs" summarises members, onset check and invariant errors; "Adopt"
   builds `pair.json` from two stores and refuses to overwrite an existing pair. The page is deliberately separate
   from the single-campaign form on the left of Tab 3 (two boxes, two Run buttons: captioned in the page).
-* **Tab 7.** The "pair with" combo lists pairs (`pair.json`) first; `compatible_partners` stays as a fallback for stores
-  without a manifest. `fit_pair` / `set_pair` take members keyed by id instead of the literal `steady` / `unsteady`.
+* **Tab 7 (chunk 4, done).** The "pair with" combo lists `pair.json` pairs that contain the loaded store (marked ⇄),
+  then `compatible_partners` stores, then "(none)". Pairs also appear in the campaign selector; opening one loads its
+  base store and preselects that pair. `backend_workbench.PairContext` maps regime keys to member ids (key = member mode
+  when modes are unique, else member id), so the two-store legacy pairing and a `pair.json` pair share one code path;
+  `load_pair_inputs` refuses a pair with a broken invariant or a member without runs and says which. Radio buttons are
+  built from the keys. Auto switching is between the base regime and the classifier's positive ("shed") regime; further
+  members are reachable by the buttons only. `fit_pair` and the `PairFits` call of `set_pair` still work.
 * **Store metadata (chunk 2, done).** `_run_study_job` calls `Study.open()` (new public method on `uqkit.exec.Study`)
   and writes `gui_study_config` right after the store exists, inside the `ConfigMismatchError` handler. The pair tag is
   a sibling key `gui_pair` (`name`, `member`), not part of `gui_study_config`, so it never enters the resume
@@ -126,7 +131,7 @@ fake unsteady outputs, so the whole pipeline runs in seconds.
 1. `backend_pair.py`: manifest, invariants, `PoolDesign`, selection, guards, tests (no Qt).
 2. `gui_study_config` early write plus `fit_pair` generalised to members, tests.
 3. Tab 3 pair mode and "adopt", offscreen tests.
-4. Tab 7 integration, docs (`docs/GUI.md`), screenshots.
+4. Tab 7 integration, docs (`docs/GUI.md`), screenshots. **Done**; the screenshots use solver-free toy models.
 
 ## 7b. Real-solver finding (chunk 3)
 

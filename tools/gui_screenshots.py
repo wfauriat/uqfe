@@ -2,6 +2,8 @@
 
     QT_QPA_PLATFORM=offscreen python tools/gui_screenshots.py --out docs/gui [--theme light] [--T 8]
 
+Phase ``pair`` (solver-free, toy onset models) captures the Tab 3 "Regime pair" page and Tab 7 on a pair.
+
 Steps: Case tab (DFG 2D-2 mesh preview) -> steady run at Re = 45 with 3 eigenvalues (fields, eigenmode) -> an elliptic
 obstacle preview -> unsteady DFG 2D-2 run on level0 (limit-cycle vorticity, force history).  Runs go through the GUI's
 own run path (separate solver process), exactly as when a user presses Run.
@@ -12,11 +14,12 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import tempfile
 import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication, QScrollArea  # noqa: E402
 
 from ufe_gui import backend as be  # noqa: E402
 from ufe_gui.app import MainWindow  # noqa: E402
@@ -195,12 +198,83 @@ def capture_phase3(app, w: MainWindow, out_dir: str, n_samples: int = 32, worker
     w.set_theme("light")
 
 
+def capture_pair(app, w: MainWindow, out_dir: str) -> None:
+    """Tab 3 "Regime pair" page and Tab 7 on a pair, built from solver-free toy onset models.
+
+    The toy models (``lambda1_re = 4 (Ubar - 0.55 - 0.2 tilt)``, onset at Re = 55 for tilt 0 and nu = 1e-3) only
+    exercise the pair machinery; they carry no flow physics, so these pictures show layout and behaviour, not results.
+    """
+    import numpy as np
+    from uqkit.core import Result
+
+    from ufe_gui import backend_pair as bp
+    from ufe_gui import backend_study as bs
+    from ufe_gui import backend_workbench as bw
+
+    class Toy:
+        field_specs: dict = {}
+        fidelity, cost_estimate = 0, 1.0
+
+        def __init__(self, space, steady: bool) -> None:
+            self.space, self.steady = space, steady
+            self.scalar_names = ["lambda1_re", "cd"] if steady else ["cd_mean", "cl_amp", "St"]
+
+        def config(self) -> dict:
+            return {"kind": "toy", "steady": self.steady}
+
+        def evaluate(self, theta) -> Result:
+            u, nu, t = np.asarray(theta, float)
+            lam = 4.0 * (u - 0.55 - 0.2 * t)
+            if self.steady:
+                return Result(scalars={"lambda1_re": lam, "cd": 1.0 + 4.0 * u})
+            return Result(scalars={"cd_mean": 1.2 + 5.0 * u, "cl_amp": max(lam, 0.0) ** 0.5, "St": 0.16 + 0.02 * u})
+
+    def shot(name: str) -> None:
+        p = os.path.join(out_dir, f"{name}.png")
+        w.grab().save(p)
+        print("->", p, flush=True)
+
+    out_dir = os.path.abspath(out_dir)                      # the capture changes directory: keep the target fixed
+    keep_cwd, real_build = os.getcwd(), bs.build_model
+    work = tempfile.mkdtemp(prefix="ufe_pair_shots_")
+    os.chdir(work)
+    bs.build_model = lambda cfg, space, fixed: (Toy(space, cfg["mode"] == "steady"), space, {})
+    try:
+        space, fixed = bs.rows_to_space_and_fixed(bp.pair_default_rows())
+        base, regime = bp.pair_model_configs("level0", 1)
+        bp._run_pair_job(bp.build_pair_payload(os.path.join("runs", "gui_pairs", "demo"), "demo", space, fixed, base,
+                                               regime, 48, 16, pool=1024, workers=1, chunk_size=16), lambda m: None)
+        ct = w.campaign_tab
+        w.tabs.setCurrentWidget(ct)
+        ct.right_tabs.setCurrentWidget(ct.pair_panel)
+        ct.pair_panel.refresh()
+        _spin(app, lambda: True, 1)
+        bar = ct.pair_panel.findChild(QScrollArea).verticalScrollBar()
+        bar.setValue(bar.maximum())                         # the summary of the finished pair is at the bottom
+        _spin(app, lambda: True, 1)
+        shot("23_pair_panel")
+
+        wt = w.workbench_tab
+        path = str(bp.store_path(os.path.join("runs", "gui_pairs", "demo"), bp.load_pair("runs/gui_pairs/demo").base))
+        ds, _ = bs.load_store(path)
+        w.state.set_dataset(ds, store_path=path, model_config=bw.study_context(path, None)[0])
+        w.tabs.setCurrentWidget(wt)
+        wt.build()
+        _spin(app, lambda: wt.job is None, 300)
+        wt.set_point(np.array([0.52, 1.0e-3, 0.0]))        # just below onset (Re = 52), inside the 15 % warning band
+        _spin(app, lambda: True, 1)
+        shot("24_workbench_pair")
+    finally:
+        bs.build_model = real_build
+        os.chdir(keep_cwd)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default="docs/gui")
     ap.add_argument("--theme", default="light", choices=("light", "dark"))
     ap.add_argument("--T", type=float, default=8.0, help="end time of the unsteady run")
-    ap.add_argument("--phase", default="all", choices=("1", "2", "3", "all"), help="which phase screenshots to capture")
+    ap.add_argument("--phase", default="all", choices=("1", "2", "3", "pair", "all"), help="which phase screenshots to capture")
     ap.add_argument("--n-campaign", type=int, default=32, help="samples for Phase 2 steady level0 campaign")
     ap.add_argument("--workers", type=int, default=min(4, os.cpu_count() or 1))
     a = ap.parse_args(argv)
@@ -269,6 +343,8 @@ def main(argv=None) -> int:
         capture_phase2(app, w, a.out, n_samples=a.n_campaign, workers=a.workers)
     if a.phase in ("3", "all"):
         capture_phase3(app, w, a.out, n_samples=a.n_campaign, workers=a.workers)
+    if a.phase in ("pair", "all"):
+        capture_pair(app, w, a.out)
     return 0
 
 
