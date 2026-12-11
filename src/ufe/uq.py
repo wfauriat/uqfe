@@ -18,17 +18,21 @@ from uqkit.core import FieldSpec, Param, ParamSpace, Result, Uniform
 from uqkit.core import Status as UQStatus
 
 import ufe
-from ufe.cases import PRESETS, cylinder_channel
+from ufe.cases import PRESETS, airfoil_channel, cylinder_channel
 from ufe.config import RunConfig
+from ufe.physics import SAConstants
 from ufe.qoi import field_grid
 from ufe.runner import run
 
 __all__ = [
+    "AirfoilModel",
     "CylinderModel",
     "DEFAULT_BOUNDS",
     "GEOMETRY_PARAMS",
     "PHYSICS_PARAMS",
+    "SA_CLOSURE_PARAMS",
     "SUPPORTED_PARAMS",
+    "default_airfoil_space",
     "default_space",
 ]
 
@@ -423,3 +427,179 @@ class CylinderModel:
         if "omega" in self._field_list:
             out["omega"] = np.stack([setup.ops.vorticity_p1(r.extras[f"dU_d{p}"])[:, None] for p in names], axis=-1)
         return out
+
+
+SA_CLOSURE_PARAMS = ("cb1", "cb2", "sigma", "kappa", "cw2", "cw3", "cv1", "chi_inf")
+
+_SA_BOUNDS: dict[str, tuple[float, float]] = {
+    "cb1": (0.11, 0.16),
+    "cb2": (0.50, 0.75),
+    "sigma": (0.55, 0.85),
+    "kappa": (0.37, 0.45),
+    "cw2": (0.20, 0.45),
+    "cw3": (1.5, 2.5),
+    "cv1": (6.0, 8.2),
+    "chi_inf": (1.0, 5.0),
+}
+
+_AIRFOIL_GEO_BOUNDS: dict[str, tuple[float, float]] = {
+    "aoa": (-0.175, 0.21),          # ~[-10 deg, +12 deg]
+    "thickness": (0.08, 0.18),
+    "camber": (0.0, 0.04),
+    "camber_pos": (0.25, 0.55),
+    "chord": (0.16, 0.24),
+    "cx": (0.42, 0.58),
+    "cy": (0.48, 0.72),
+    "H": (1.0, 1.4),
+    "L": (2.2, 3.0),
+}
+
+
+def default_airfoil_space(
+    mode: Literal["steady", "rans_sa"] = "rans_sa",
+    *,
+    include_geometry: Sequence[str] = ("aoa", "thickness", "camber"),
+    include_sa: Sequence[str] = (),
+) -> ParamSpace:
+    """Default ``ParamSpace`` for :class:`AirfoilModel` (geometry, optional physics/SA closure constants)."""
+    cs = airfoil_channel.CASE_SPEC
+    sa_def = SAConstants()
+    params: list[Param] = []
+    for name in include_geometry:
+        if name not in airfoil_channel.GEOMETRY_PARAMS:
+            raise ValueError(f"unknown airfoil geometry param {name!r}")
+        lo, hi = _AIRFOIL_GEO_BOUNDS[name]
+        params.append(Param(name, Uniform(lo, hi), nominal=float(np.clip(cs.params[name].default, lo, hi))))
+    for name in include_sa:
+        if name not in SA_CLOSURE_PARAMS:
+            raise ValueError(f"unknown SA closure param {name!r} (have {SA_CLOSURE_PARAMS})")
+        lo, hi = _SA_BOUNDS[name]
+        nom = 3.0 if name == "chi_inf" else float(getattr(sa_def, name))
+        params.append(Param(name, Uniform(lo, hi), nominal=float(np.clip(nom, lo, hi))))
+    if not params:
+        lo, hi = _AIRFOIL_GEO_BOUNDS["aoa"]
+        params.append(Param("aoa", Uniform(lo, hi), nominal=0.07))
+    return ParamSpace(tuple(params))
+
+
+class AirfoilModel:
+    """``uqkit.core.Model`` wrapping ``airfoil_channel`` in steady laminar or steady ``SA-neg`` RANS mode.
+
+    Supports any subset of physics ``(Ubar, nu, tilt)``, morphed NACA 4-digit geometry
+    ``(aoa, thickness, camber, camber_pos, chord, cx, cy, H, L)``, and Spalart-Allmaras closure constants
+    ``(cb1, cb2, sigma, kappa, cw2, cw3, cv1, chi_inf)``.
+    """
+
+    def __init__(
+        self,
+        mode: Literal["steady", "rans_sa"] = "rans_sa",
+        level: str = "level0",
+        space: ParamSpace | None = None,
+        *,
+        base_config: RunConfig | None = None,
+        scalars: Sequence[str] | None = None,
+        fields: Sequence[str] | None = None,
+        mass: Literal["consistent", "lumped"] = "consistent",
+        wall_slide: bool = False,
+        min_angle: float = 10.0,
+        min_det_ratio: float = 0.05,
+        out_dir: str | None = None,
+    ) -> None:
+        if mode not in ("steady", "rans_sa"):
+            raise ValueError(f"unknown mode {mode!r} (expected 'steady' or 'rans_sa')")
+        self.mode = mode
+        self.level = level
+        self.space = default_airfoil_space(mode) if space is None else space
+        allowed = set(PHYSICS_PARAMS) | set(airfoil_channel.GEOMETRY_PARAMS) | set(SA_CLOSURE_PARAMS)
+        bad = [n for n in self.space.names if n not in allowed]
+        if bad:
+            raise ValueError(f"AirfoilModel: unsupported parameter(s) {bad}")
+        if base_config is None:
+            preset_name = "naca0012-sa" if mode == "rans_sa" else "naca0012-steady"
+            base = PRESETS[preset_name].replace(
+                mesh={"level": level, "morph": True, "wall_slide": wall_slide,
+                      "min_angle": min_angle, "min_det_ratio": min_det_ratio},
+            )
+        else:
+            base = base_config
+        self.base_config = base
+        self.out_dir = out_dir
+        self.mass = mass
+        if scalars is None:
+            self._scalar_list = ("cd", "cl", "cm", "ld", "dp", "nut_max_ratio") if mode == "rans_sa" else (
+                "cd", "cl", "cm", "ld", "dp"
+            )
+        else:
+            self._scalar_list = tuple(scalars)
+        if fields is None:
+            self._field_list = ("vel", "p", "omega", "nu_t") if mode == "rans_sa" else ("vel", "p", "omega")
+        else:
+            self._field_list = tuple(fields)
+        self.name = f"ufe.airfoil_channel.{mode}.{level}"
+        self.fidelity = _FIDELITY.get(level, 0)
+        self.gradient = None
+        self.field_specs: dict[str, FieldSpec] = {}
+        if self._field_list:
+            tmpl_cfg = self.base_config.replace(mesh={"geometry": {}, "morph": True})
+            tmpl_setup = airfoil_channel.setup(tmpl_cfg)
+            fg = field_grid(tmpl_setup.ops, space="p1", mass=mass)
+            ncomp = {"vel": 2, "p": 1, "omega": 1, "nu_t": 1}
+            for fname in self._field_list:
+                if fname not in ncomp:
+                    raise ValueError(f"AirfoilModel: unknown field {fname!r} (have {sorted(ncomp)})")
+                self.field_specs[fname] = FieldSpec(
+                    fname, fg.n_nodes, fg.weights, fg.mesh_id, n_comp=ncomp[fname], coords=fg.coords
+                )
+
+    def run_config(self, theta: np.ndarray) -> RunConfig:
+        vals = dict(zip(self.space.names, np.asarray(theta, float).ravel().tolist(), strict=True))
+        ph: dict[str, float] = {}
+        geo = dict(self.base_config.mesh.geometry)
+        sa_params = dict(self.base_config.turbulence.params)
+        tb_kw: dict[str, Any] = {}
+        for k, v in vals.items():
+            if k in PHYSICS_PARAMS:
+                ph[k] = float(v)
+            elif k in airfoil_channel.GEOMETRY_PARAMS:
+                geo[k] = float(v)
+            elif k == "chi_inf":
+                tb_kw["chi_inf"] = float(v)
+            elif k in SA_CLOSURE_PARAMS:
+                sa_params[k] = float(v)
+        if sa_params:
+            tb_kw["params"] = sa_params
+        kw: dict[str, Any] = {"mesh": {"geometry": geo}, "outputs": {"save_fields": bool(self._field_list)}}
+        if ph:
+            kw["physics"] = ph
+        if tb_kw:
+            kw["turbulence"] = tb_kw
+        return self.base_config.replace(**kw)
+
+    def evaluate(self, theta: np.ndarray) -> Result:
+        cfg = self.run_config(theta)
+        res = run(cfg, out_dir=self.out_dir)
+        meta: dict[str, Any] = {
+            "config_hash": res.config_hash,
+            "mesh_id": res.mesh_id,
+            "template_id": res.template_id,
+            "code_version": f"ufe-{ufe.__version__}",
+        }
+        if not res.ok:
+            return Result.failed(UQStatus(int(res.status)), res.message, cost=res.wall, meta=meta)
+        scalars: dict[str, float] = {}
+        for k in self._scalar_list:
+            v = res.summary.get(k, float("nan"))
+            if not np.isfinite(v):
+                return Result.failed(UQStatus.NO_CONVERGENCE, f"non-finite scalar {k}={v}", cost=res.wall, meta=meta)
+            scalars[k] = float(v)
+        fields: dict[str, np.ndarray] = {}
+        for fname in self._field_list:
+            arr = res.fields.get(fname)
+            if arr is None:
+                return Result.failed(UQStatus.NO_CONVERGENCE, f"missing field {fname!r}", cost=res.wall, meta=meta)
+            spec = self.field_specs[fname]
+            if arr.shape != spec.sample_shape or not np.all(np.isfinite(arr)):
+                return Result.failed(UQStatus.NO_CONVERGENCE, f"invalid field {fname!r}", cost=res.wall, meta=meta)
+            fields[fname] = arr
+        return Result(scalars=scalars, fields=fields, status=UQStatus.OK, cost=res.wall, meta=meta)
+
