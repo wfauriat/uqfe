@@ -70,8 +70,10 @@ Phases are idempotent and resumable; `state` records progress.
 1. **Base.** Run the steady campaign with `stability >= 1` on a Sobol design over the shared box (a normal `Study`).
 2. **Plan the adaptive member.** Fit a GP on `lambda1_re` (`ba.fit_scalar_surrogate`, same call `fit_pair` uses). Draw a
    large Sobol pool (`pool` points, same box); compute `P(shed) = Phi(mu / sd)` as `RegimeClassifier.predict` does.
-   Keep candidates with `P >= p_min`, then pick `n` by greedy farthest-point (maximin) in the unit cube, seeded with
-   the base rows that have `lambda1_re > 0`. Order by selection and save `pool_U.npy` **before** launching.
+   Keep candidates with `P >= p_min` (default 0.3), then pick `n` by greedy farthest-point (maximin) in the unit cube,
+   starting from the highest-P candidate. Not seeded with base rows: the regime surrogate only sees its own rows, so
+   its own coverage is what counts. Order by selection (a prefix is itself well spread) and save `pool_U.npy`
+   **before** launching.
 3. **Run the adaptive member** with `PoolDesign(pool_U)`: a `Design` whose `generate(..., existing=plan)` returns the
    next rows of the saved pool, and whose config includes a digest of `pool_U`. `Study` resume therefore works
    unchanged: same pool, same hash.
@@ -119,6 +121,5 @@ fake unsteady outputs, so the whole pipeline runs in seconds.
 
 ## 8. Open points
 
-* Default `p_min` (0.3 keeps points on both sides of onset so the unsteady fit sees the transition; 0.5 is cheaper).
-* Whether adaptive rows should also be added to the steady store (they would give the steady side data above onset, but
-  `regime_mask` discards them, so the proposal is no).
+* ~~Default `p_min`~~ decided: 0.3 (keeps points on both sides of onset so the unsteady fit sees the transition).
+* ~~Adaptive rows in the steady store~~ decided: no (`regime_mask` would discard them).
