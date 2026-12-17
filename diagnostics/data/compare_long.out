@@ -1,0 +1,28 @@
+Re sweep, study vs converged:
+ Re= 70.0: St 0.2749->0.2787  cl_max 0.367->0.492  cl_rms 0.258->0.357  cd_mean 3.3511->3.3878
+ Re= 75.0: St 0.2800->0.2820  cl_max 0.507->0.541  cl_rms 0.345->0.393  cd_mean 3.3107->3.3306
+ Re= 80.0: St 0.2847->0.2849  cl_max 0.575->0.579  cl_rms 0.411->0.420  cd_mean 3.2744->3.2783
+ Re= 90.0: St 0.2895->0.2895  cl_max 0.636->0.636  cl_rms 0.460->0.461  cd_mean 3.1857->3.1859
+ Re=100.0: St 0.2930->0.2930  cl_max 0.677->0.677  cl_rms 0.490->0.490  cd_mean 3.1059->3.1059
+ Re=110.0: St 0.2957->0.2957  cl_max 0.710->0.710  cl_rms 0.514->0.514  cd_mean 3.0355->3.0355
+
+Re=100: t50 (C_L envelope reaches 50% of final) vs delta=|H/2-cy|:
+  delta=0.0005  t50=3.08
+  delta=0.0005  t50=3.25
+  delta=0.0010  t50=2.71
+  delta=0.0010  t50=2.88
+  delta=0.0025  t50=2.50
+  delta=0.0025  t50=2.33
+  delta=0.0050  t50=2.13
+  delta=0.0050  t50=1.96
+  delta=0.0075  t50=1.77
+  delta=0.0075  t50=1.95
+  delta=0.0100  t50=1.76
+  delta=0.0100  t50=1.59
+  delta=0.0125  t50=1.75
+  delta=0.0150  t50=1.75
+  delta=0.0175  t50=1.39
+  delta=0.0200  t50=1.39
+fit t50 = -0.467*ln(delta) + -0.407   => e-folding time 0.467 s of the envelope, i.e. sigma=2.14 1/s
+
+cy=0.20: t50 vs Re: [(70.0, np.float64(4.61)), (75.0, np.float64(3.81)), (80.0, np.float64(3.11)), (90.0, np.float64(2.37)), (100.0, np.float64(2.13)), (110.0, np.float64(1.95))]

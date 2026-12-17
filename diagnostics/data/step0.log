@@ -1,0 +1,30 @@
+/home/user/uqfe/src/uqkit/doe.py:52: UserWarning: The balance properties of Sobol' points require n to be a power of 2.
+  u = sampler.random(n=n)
+camp_00 done 28s
+camp_01 done 26s
+camp_02 done 23s
+camp_03 done 27s
+camp_04 done 22s
+camp_05 done 21s
+camp_06 done 22s
+camp_07 done 25s
+camp_08 done 24s
+camp_09 done 24s
+camp_10 done 24s
+camp_11 done 21s
+camp_12 done 25s
+camp_13 done 23s
+camp_14 done 20s
+camp_15 done 26s
+camp_16 done 20s
+camp_17 done 24s
+camp_18 done 23s
+camp_19 done 23s
+camp_20 done 20s
+camp_21 done 20s
+camp_22 done 19s
+camp_23 done 27s
+camp_24 done 22s
+camp_25 done 19s
+camp_26 done 24s
+camp_27 done 20s

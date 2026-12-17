@@ -1,0 +1,10 @@
+/home/user/uqfe/src/uqkit/doe.py:52: UserWarning: The balance properties of Sobol' points require n to be a power of 2.
+  u = sampler.random(n=n)
+cd_mean                GP Q2=0.99999  PCE Q2=0.99999  NRMSE=0.281%
+cd_max                 GP Q2=0.99999  PCE Q2=0.99994  NRMSE=0.340%
+cl_max                 GP Q2=0.99920  PCE Q2=0.99966  NRMSE=2.829%
+cl_rms                 GP Q2=0.99887  PCE Q2=0.99972  NRMSE=3.358%
+strouhal               GP Q2=0.99990  PCE Q2=0.99976  NRMSE=0.975%
+delta_p_mean           GP Q2=1.00000  PCE Q2=1.00000  NRMSE=0.115%
+delta_p_half_period    GP Q2=1.00000  PCE Q2=1.00000  NRMSE=0.123%
+is_shedding all: True  n_ok: 28

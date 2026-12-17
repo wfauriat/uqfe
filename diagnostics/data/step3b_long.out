@@ -1,0 +1,11 @@
+ 5  119.2 0.2125        0.29747        0.29747        0.29747        0.29747        0.29747        0.29747        0.29747
+max |estimator - delivered| over estimators, per sample: median 3.79e-05  max 1.66e-04
+St std across the 28 samples (delivered): 0.00493
+Q2 (5-fold GP, original inputs) using each estimator:
+  delivered              0.9999
+  cross_zero_last3       0.9999
+  cross_zero_last1       0.9999
+  cross_mean_last1       0.9999
+  peak_spacing_last3     0.9999
+  fft_window             0.9999
+  fft_last1.5s           0.9994

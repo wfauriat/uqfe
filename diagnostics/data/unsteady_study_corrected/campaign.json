@@ -1,0 +1,336 @@
+{
+  "param_names": [
+    "U_max",
+    "nu",
+    "cy"
+  ],
+  "scalar_keys": [
+    "is_shedding",
+    "cd_mean",
+    "cd_max",
+    "cd_rms",
+    "cl_mean",
+    "cl_max",
+    "cl_rms",
+    "strouhal",
+    "delta_p_mean",
+    "delta_p_half_period",
+    "period",
+    "frequency",
+    "n_periods"
+  ],
+  "field_keys": [
+    "u_mean",
+    "v_mean",
+    "speed_mean",
+    "u_rms",
+    "v_rms",
+    "tke_2d",
+    "u_harm1_amp",
+    "v_harm1_amp",
+    "u_phase0",
+    "v_phase0",
+    "p_phase0",
+    "uv_mean"
+  ],
+  "field_shapes": {
+    "u_mean": [
+      3876
+    ],
+    "v_mean": [
+      3876
+    ],
+    "speed_mean": [
+      3876
+    ],
+    "u_rms": [
+      3876
+    ],
+    "v_rms": [
+      3876
+    ],
+    "tke_2d": [
+      3876
+    ],
+    "u_harm1_amp": [
+      3876
+    ],
+    "v_harm1_amp": [
+      3876
+    ],
+    "u_phase0": [
+      3876
+    ],
+    "v_phase0": [
+      3876
+    ],
+    "p_phase0": [
+      1010
+    ],
+    "uv_mean": [
+      7752
+    ]
+  },
+  "statuses": [
+    "OK",
+    "OK",
+    "OK",
+    "OK",
+    "OK",
+    "OK",
+    "OK",
+    "OK",
+    "OK",
+    "OK",
+    "OK",
+    "OK",
+    "OK",
+    "OK",
+    "OK",
+    "OK",
+    "OK",
+    "OK",
+    "OK",
+    "OK",
+    "OK",
+    "OK",
+    "OK",
+    "OK",
+    "OK",
+    "OK",
+    "OK",
+    "OK"
+  ],
+  "config_hashes": [
+    "3d51a0826ededd3a",
+    "f44238e5ae1313d1",
+    "288f4b1bc7844453",
+    "c754301487f8864c",
+    "fc46ad811a4f7579",
+    "cab5b7aa1c92e6be",
+    "77d3b92532524b1e",
+    "bb55182f1f1e3fd6",
+    "910f10eac8787953",
+    "09ef689f2f25b325",
+    "a8b04e9e02e2bab2",
+    "ca0e81293d0eba62",
+    "c50e96a2891ae0db",
+    "b6d024c8e53d4549",
+    "0ae2e273fce27bfa",
+    "9c2ea27c3a0fb354",
+    "850e75e4d16b3099",
+    "76ea8abb401092cd",
+    "d3e6aa3e638005f4",
+    "fb875da7dc0a465c",
+    "33de929613b56832",
+    "ba80e757b8f77b99",
+    "d6fe5d5758a25685",
+    "08185d44c57b2744",
+    "78f198b6bb91cc65",
+    "55b097ae682d26a3",
+    "ac625dbef8fcb5e2",
+    "5295f72e8d29b2e7"
+  ],
+  "runtimes_s": [
+    39.630962356000055,
+    39.08104587999969,
+    42.02465609199999,
+    39.876864716,
+    42.985545225999886,
+    32.72906509999984,
+    32.69294735299991,
+    34.386640700000044,
+    32.61645894000003,
+    37.17298835600013,
+    33.98155507799993,
+    34.71220718300037,
+    39.47318185600034,
+    37.44911685599982,
+    36.073251705000075,
+    41.288073726999755,
+    40.084623141000066,
+    33.85778979399993,
+    32.16684837399998,
+    32.350742615999934,
+    38.27401442400014,
+    38.57142279699974,
+    36.48246316299992,
+    38.38784608199967,
+    35.255665863000104,
+    37.12569028799999,
+    39.01152873299998,
+    37.92436656400014
+  ],
+  "error_messages": [
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    ""
+  ],
+  "metadata": [
+    {
+      "level": "campaign",
+      "topology_hash": "8d5e5401696cf4d5a360e40b80b7f74e884d8b50f3838ce8daf4228cfe5f5f7c",
+      "dt": 0.00075
+    },
+    {
+      "level": "campaign",
+      "topology_hash": "8d5e5401696cf4d5a360e40b80b7f74e884d8b50f3838ce8daf4228cfe5f5f7c",
+      "dt": 0.00075
+    },
+    {
+      "level": "campaign",
+      "topology_hash": "8d5e5401696cf4d5a360e40b80b7f74e884d8b50f3838ce8daf4228cfe5f5f7c",
+      "dt": 0.00075
+    },
+    {
+      "level": "campaign",
+      "topology_hash": "8d5e5401696cf4d5a360e40b80b7f74e884d8b50f3838ce8daf4228cfe5f5f7c",
+      "dt": 0.00075
+    },
+    {
+      "level": "campaign",
+      "topology_hash": "8d5e5401696cf4d5a360e40b80b7f74e884d8b50f3838ce8daf4228cfe5f5f7c",
+      "dt": 0.00075
+    },
+    {
+      "level": "campaign",
+      "topology_hash": "8d5e5401696cf4d5a360e40b80b7f74e884d8b50f3838ce8daf4228cfe5f5f7c",
+      "dt": 0.00075
+    },
+    {
+      "level": "campaign",
+      "topology_hash": "8d5e5401696cf4d5a360e40b80b7f74e884d8b50f3838ce8daf4228cfe5f5f7c",
+      "dt": 0.00075
+    },
+    {
+      "level": "campaign",
+      "topology_hash": "8d5e5401696cf4d5a360e40b80b7f74e884d8b50f3838ce8daf4228cfe5f5f7c",
+      "dt": 0.00075
+    },
+    {
+      "level": "campaign",
+      "topology_hash": "8d5e5401696cf4d5a360e40b80b7f74e884d8b50f3838ce8daf4228cfe5f5f7c",
+      "dt": 0.00075
+    },
+    {
+      "level": "campaign",
+      "topology_hash": "8d5e5401696cf4d5a360e40b80b7f74e884d8b50f3838ce8daf4228cfe5f5f7c",
+      "dt": 0.00075
+    },
+    {
+      "level": "campaign",
+      "topology_hash": "8d5e5401696cf4d5a360e40b80b7f74e884d8b50f3838ce8daf4228cfe5f5f7c",
+      "dt": 0.00075
+    },
+    {
+      "level": "campaign",
+      "topology_hash": "8d5e5401696cf4d5a360e40b80b7f74e884d8b50f3838ce8daf4228cfe5f5f7c",
+      "dt": 0.00075
+    },
+    {
+      "level": "campaign",
+      "topology_hash": "8d5e5401696cf4d5a360e40b80b7f74e884d8b50f3838ce8daf4228cfe5f5f7c",
+      "dt": 0.00075
+    },
+    {
+      "level": "campaign",
+      "topology_hash": "8d5e5401696cf4d5a360e40b80b7f74e884d8b50f3838ce8daf4228cfe5f5f7c",
+      "dt": 0.00075
+    },
+    {
+      "level": "campaign",
+      "topology_hash": "8d5e5401696cf4d5a360e40b80b7f74e884d8b50f3838ce8daf4228cfe5f5f7c",
+      "dt": 0.00075
+    },
+    {
+      "level": "campaign",
+      "topology_hash": "8d5e5401696cf4d5a360e40b80b7f74e884d8b50f3838ce8daf4228cfe5f5f7c",
+      "dt": 0.00075
+    },
+    {
+      "level": "campaign",
+      "topology_hash": "8d5e5401696cf4d5a360e40b80b7f74e884d8b50f3838ce8daf4228cfe5f5f7c",
+      "dt": 0.00075
+    },
+    {
+      "level": "campaign",
+      "topology_hash": "8d5e5401696cf4d5a360e40b80b7f74e884d8b50f3838ce8daf4228cfe5f5f7c",
+      "dt": 0.00075
+    },
+    {
+      "level": "campaign",
+      "topology_hash": "8d5e5401696cf4d5a360e40b80b7f74e884d8b50f3838ce8daf4228cfe5f5f7c",
+      "dt": 0.00075
+    },
+    {
+      "level": "campaign",
+      "topology_hash": "8d5e5401696cf4d5a360e40b80b7f74e884d8b50f3838ce8daf4228cfe5f5f7c",
+      "dt": 0.00075
+    },
+    {
+      "level": "campaign",
+      "topology_hash": "8d5e5401696cf4d5a360e40b80b7f74e884d8b50f3838ce8daf4228cfe5f5f7c",
+      "dt": 0.00075
+    },
+    {
+      "level": "campaign",
+      "topology_hash": "8d5e5401696cf4d5a360e40b80b7f74e884d8b50f3838ce8daf4228cfe5f5f7c",
+      "dt": 0.00075
+    },
+    {
+      "level": "campaign",
+      "topology_hash": "8d5e5401696cf4d5a360e40b80b7f74e884d8b50f3838ce8daf4228cfe5f5f7c",
+      "dt": 0.00075
+    },
+    {
+      "level": "campaign",
+      "topology_hash": "8d5e5401696cf4d5a360e40b80b7f74e884d8b50f3838ce8daf4228cfe5f5f7c",
+      "dt": 0.00075
+    },
+    {
+      "level": "campaign",
+      "topology_hash": "8d5e5401696cf4d5a360e40b80b7f74e884d8b50f3838ce8daf4228cfe5f5f7c",
+      "dt": 0.00075
+    },
+    {
+      "level": "campaign",
+      "topology_hash": "8d5e5401696cf4d5a360e40b80b7f74e884d8b50f3838ce8daf4228cfe5f5f7c",
+      "dt": 0.00075
+    },
+    {
+      "level": "campaign",
+      "topology_hash": "8d5e5401696cf4d5a360e40b80b7f74e884d8b50f3838ce8daf4228cfe5f5f7c",
+      "dt": 0.00075
+    },
+    {
+      "level": "campaign",
+      "topology_hash": "8d5e5401696cf4d5a360e40b80b7f74e884d8b50f3838ce8daf4228cfe5f5f7c",
+      "dt": 0.00075
+    }
+  ]
+}
